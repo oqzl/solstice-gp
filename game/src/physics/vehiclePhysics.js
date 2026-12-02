@@ -173,15 +173,19 @@ export function stepVehicle(state, input, dt, spline) {
     const sign = Math.sign(state.lateral);
     state.x -= frame.left.x * excess * sign;
     state.z -= frame.left.z * excess * sign;
-    state.velLateral *= -0.25;
-    state.velForward *= 0.82;
+    // Bounce off and push away from the rail so a wedged car does not
+    // sit grinding against it frame after frame.
+    state.velLateral = -sign * (Math.abs(state.velLateral) * 0.25 + 0.9);
+    state.velForward *= Math.abs(state.velForward) < 2 ? 0.55 : 0.82;
     state.railHit = 1;
   } else {
     state.railHit = Math.max(0, (state.railHit || 0) - dt * 3);
   }
 
-  // Stuck detection for the recovery assist.
-  if (Math.abs(state.velForward) < 0.6 && input.throttle > 0.5) {
+  // Stuck detection for the recovery assist: barely moving while a
+  // pedal is down. The window is generous because a car nosed into
+  // the rail keeps twitching over a strict speed threshold.
+  if (Math.abs(state.velForward) < 1.1 && (input.throttle > 0.3 || input.brake > 0)) {
     state.stuckTime += dt;
   } else {
     state.stuckTime = 0;

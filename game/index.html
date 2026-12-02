@@ -42,6 +42,18 @@
   <div class="hudCorner hudBottomLeft">
     <div id="hudWrongWay" hidden>WRONG WAY</div>
     <div id="hudHint">W/↑ accel · S/↓ brake · A D steer · Space drift · Shift boost · C camera · L line · P pause · M mute · H hint</div>
+    <div id="touchControls">
+      <div class="touchCluster left">
+        <button class="touchBtn" data-k="left" aria-label="Steer left">◀</button>
+        <button class="touchBtn" data-k="right" aria-label="Steer right">▶</button>
+      </div>
+      <div class="touchCluster right">
+        <button class="touchBtn small" data-k="reset" aria-label="Reset to track">RESET</button>
+        <button class="touchBtn small" data-k="brake" aria-label="Brake">BRAKE</button>
+        <button class="touchBtn small" data-k="boost" aria-label="Boost">BOOST</button>
+        <button class="touchBtn" data-k="throttle" aria-label="Accelerate">ACCEL</button>
+      </div>
+    </div>
   </div>
   <div id="resetBanner" hidden>RESET TO TRACK</div>
 </div>
@@ -60,8 +72,8 @@
   <h3 class="groupLabel">CIRCUIT</h3>
   <div id="garageTracks" class="cardGrid"></div>
   <div class="modeRow">
-    <button id="btnRace" class="bigButton">SINGLE RACE · 3 LAPS</button>
-    <button id="btnTimeTrial" class="bigButton alt">TIME TRIAL · GHOST</button>
+    <button id="btnRace" class="bigButton">SINGLE RACE<span class="btnSub">3 LAPS</span></button>
+    <button id="btnTimeTrial" class="bigButton alt">TIME TRIAL<span class="btnSub">VS GHOST</span></button>
   </div>
 </section>
 

@@ -37,8 +37,40 @@ let race = null;
 let staging = null;
 
 const keys = new Set();
-let pointerSteer = 0;
-let pointerThrottle = false;
+// On-screen driving buttons (touch): each button holds its flag while
+// pressed, so multi-touch steering + throttle works.
+const touch = { left: false, right: false, throttle: false, brake: false, boost: false };
+for (const btn of document.querySelectorAll('.touchBtn')) {
+  const key = btn.dataset.k;
+  if (key === 'reset') {
+    // One-shot: put the player back on the racing line where they sit.
+    btn.addEventListener('pointerdown', (ev) => {
+      ev.preventDefault();
+      if (race && appState === 'race') {
+        resetCarToTrack(race.playerState, race.spline);
+        hud.banner('BACK ON TRACK');
+      }
+    });
+    btn.addEventListener('contextmenu', (ev) => ev.preventDefault());
+    continue;
+  }
+  const set = (on) => (ev) => {
+    ev.preventDefault();
+    touch[key] = on;
+    btn.classList.toggle('held', on);
+  };
+  btn.addEventListener('pointerdown', set(true));
+  btn.addEventListener('pointerup', set(false));
+  btn.addEventListener('pointercancel', set(false));
+  btn.addEventListener('pointerleave', set(false));
+  btn.addEventListener('contextmenu', (ev) => ev.preventDefault());
+}
+addEventListener('pointerdown', (ev) => {
+  if (ev.pointerType !== 'touch' || document.body.classList.contains('touch')) return;
+  document.body.classList.add('touch');
+  document.getElementById('hudHint').textContent =
+    '◀ ▶ steer · hold ACCEL to drive · BRAKE slows · BOOST when the bar is full';
+}, { capture: true });
 
 addEventListener('keydown', (ev) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(ev.code)) ev.preventDefault();
@@ -52,26 +84,17 @@ addEventListener('keydown', (ev) => {
   if ((ev.code === 'KeyP' || ev.code === 'Escape') && appState === 'race') togglePause();
 });
 addEventListener('keyup', (ev) => keys.delete(ev.code));
-stage.addEventListener('pointerdown', (ev) => {
-  if (appState !== 'race') return;
-  pointerThrottle = true;
-  pointerSteer = ev.clientX < innerWidth / 2 ? -0.8 : 0.8;
-});
-addEventListener('pointerup', () => {
-  pointerThrottle = false;
-  pointerSteer = 0;
-});
 stage.addEventListener('contextmenu', (ev) => ev.preventDefault());
 
 function playerInput() {
-  const left = keys.has('KeyA') || keys.has('ArrowLeft');
-  const right = keys.has('KeyD') || keys.has('ArrowRight');
+  const left = keys.has('KeyA') || keys.has('ArrowLeft') || touch.left;
+  const right = keys.has('KeyD') || keys.has('ArrowRight') || touch.right;
   return {
-    throttle: keys.has('KeyW') || keys.has('ArrowUp') || pointerThrottle ? 1 : 0,
-    brake: keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0,
-    steer: (left ? -1 : 0) + (right ? 1 : 0) + pointerSteer,
+    throttle: keys.has('KeyW') || keys.has('ArrowUp') || touch.throttle ? 1 : 0,
+    brake: keys.has('KeyS') || keys.has('ArrowDown') || touch.brake ? 1 : 0,
+    steer: (left ? -1 : 0) + (right ? 1 : 0),
     drift: keys.has('Space'),
-    boost: keys.has('ShiftLeft') || keys.has('ShiftRight'),
+    boost: keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.boost,
   };
 }
 
@@ -289,7 +312,7 @@ function loop(now) {
   playerState.wrongWay = dot < -0.25 && Math.abs(playerState.velForward) > 3;
 
   // Recovery assist for the player.
-  if (playerState.stuckTime > 4) {
+  if (playerState.stuckTime > 3) {
     resetCarToTrack(playerState, spline);
     document.getElementById('resetBanner').hidden = false;
     race.resetBannerTimer = 1.6;

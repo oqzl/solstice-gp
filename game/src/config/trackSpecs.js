@@ -14,7 +14,7 @@ export const TRACK_SPECS = [
   {
     id: 'azure-cliff',
     name: 'Azure Cliff Circuit',
-    subtitle: 'Seaside cliffs · lighthouse hairpin · red bridge',
+    subtitle: 'Cliffs · lighthouse hairpin',
     theme: 'coast',
     roadHalfWidth: 7.5,
     points: [
@@ -34,7 +34,7 @@ export const TRACK_SPECS = [
   {
     id: 'crimson-pass',
     name: 'Crimson Pass',
-    subtitle: 'Alpine pass · rock tunnel · three switchbacks at dusk',
+    subtitle: 'Alpine pass · tunnel · dusk',
     theme: 'pass',
     roadHalfWidth: 6.8,
     points: [
@@ -54,7 +54,7 @@ export const TRACK_SPECS = [
   {
     id: 'neon-docks',
     name: 'Neon Docks Speedway',
-    subtitle: 'Container port at night · banked bay curve · warehouse chicane',
+    subtitle: 'Night port · container chicane',
     theme: 'docks',
     roadHalfWidth: 7.2,
     points: [

@@ -21,6 +21,48 @@ html, body {
 #hud { position: fixed; inset: 0; pointer-events: none; z-index: 5; }
 #hud [hidden] { display: none !important; }
 
+/* Touch driving controls: shown only while racing on a touch device
+   (the .touch class lands on <body> at the first touch). */
+#touchControls {
+  position: fixed;
+  inset: auto 0 0 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  padding: 0 14px calc(14px + env(safe-area-inset-bottom));
+  pointer-events: none;
+  z-index: 6;
+}
+.touchCluster { display: flex; gap: 12px; align-items: flex-end; pointer-events: none; }
+.touchBtn {
+  pointer-events: auto;
+  width: 68px; height: 68px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  background: rgba(10, 16, 28, 0.55);
+  color: #fff;
+  font: 700 22px/1 "Optimistic AI VF", system-ui, sans-serif;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.touchBtn.small { width: 56px; height: 56px; font-size: 11px; letter-spacing: 0.5px; }
+.touchBtn.held { background: rgba(255, 214, 10, 0.75); color: #10131c; border-color: #ffd60a; }
+body:not(.touch) #touchControls { display: none !important; }
+/* On touch the speed cluster moves to the top-right so the pedals
+   own the bottom-right corner. */
+body.touch .hudBottomRight { top: 56px; bottom: auto; }
+body.touch #hudBanner { top: 23%; }
+body.touch .hudBottomLeft { bottom: 100px; }
+body.touch #hudHint { display: block; font-size: 11.5px; max-width: 62vw; }
+@media (max-width: 620px) {
+  .touchBtn { width: 60px; height: 60px; font-size: 19px; }
+  .touchBtn.small { width: 50px; height: 50px; font-size: 9.5px; }
+  .touchCluster { gap: 8px; }
+  #touchControls { padding: 0 10px calc(10px + env(safe-area-inset-bottom)); }
+}
+
 .hudCorner { position: absolute; }
 .hudTopLeft { top: 14px; left: 16px; }
 .hudBottomRight { right: 16px; bottom: 14px; text-align: right; }
@@ -170,7 +212,8 @@ html, body {
 .card.selected { border-color: #ffd60a; background: rgba(46, 38, 6, 0.8); }
 .cardName { display: block; font-size: 17.5px; font-weight: 800; }
 .cardTag { display: block; font-size: 12px; opacity: 0.78; margin: 4px 0 7px; line-height: 1.45; }
-.cardStats { display: block; font-size: 11.5px; letter-spacing: 0.08em; opacity: 0.9; line-height: 1.6; }
+.cardStats { display: grid; grid-template-columns: 1fr 1fr; gap: 1px 12px; font-size: 11.5px; letter-spacing: 0.08em; opacity: 0.9; line-height: 1.6; }
+.cardStats .stat { white-space: nowrap; }
 
 .modeRow { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
 #screenGarage .modeRow, #screenResults .modeRow {
@@ -180,6 +223,14 @@ html, body {
   background: linear-gradient(180deg, transparent, rgba(4, 8, 14, 0.88) 40%);
   z-index: 2;
 }
+#screenGarage .modeRow { flex-wrap: nowrap; width: min(560px, 100%); }
+#screenGarage .modeRow .bigButton {
+  flex: 1 1 0;
+  text-align: center;
+  line-height: 1.25;
+  padding: 10px 8px;
+}
+.bigButton .btnSub { display: block; font-size: 0.72em; font-weight: 600; letter-spacing: 2.5px; opacity: 0.75; }
 
 .resultsTable {
   border-collapse: collapse;
@@ -201,13 +252,14 @@ html, body {
 /* Narrow screens (phones): compact cards in two columns, smaller
    type, and a results table that fits the width. */
 @media (max-width: 620px) {
-  .screen { gap: 10px; padding: 18px 10px 14px; }
-  .screenTitle { font-size: 30px; }
-  .groupLabel { font-size: 12px; margin-top: 4px; }
-  .card { flex-basis: 148px; padding: 10px 11px; border-radius: 11px; }
-  .cardName { font-size: 15px; }
-  .cardTag { font-size: 11px; margin: 3px 0 5px; }
-  .cardStats { font-size: 10.5px; }
+  .screen { gap: 8px; padding: 14px 10px 10px; }
+  .screenTitle { font-size: 27px; }
+  .groupLabel { font-size: 11.5px; margin-top: 2px; }
+  .card { flex-basis: 148px; padding: 8px 10px; border-radius: 11px; }
+  .cardName { font-size: 14.5px; }
+  .cardTag { font-size: 10.5px; margin: 2px 0 4px; line-height: 1.3; }
+  .cardStats { font-size: 10px; letter-spacing: 0.4px; gap: 0 8px; line-height: 1.45; }
+  #screenGarage .modeRow .bigButton { font-size: 15px; }
   .cardGrid { gap: 8px; }
   .bigButton { font-size: 16px; padding: 11px 18px; }
   .resultsTable th, .resultsTable td { padding: 7px 8px; font-size: 13.5px; }

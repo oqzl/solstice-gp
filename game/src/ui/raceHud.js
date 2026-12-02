@@ -178,10 +178,10 @@ export function renderGarage({ cars, tracks, selectedCar, selectedTrack, onSelec
       <span class="cardName">${spec.name}</span>
       <span class="cardTag">${spec.tagline}</span>
       <span class="cardStats">
-        SPD ${'●'.repeat(spec.ratings.speed)}${'○'.repeat(5 - spec.ratings.speed)}
-        ACC ${'●'.repeat(spec.ratings.accel)}${'○'.repeat(5 - spec.ratings.accel)}<br>
-        CRN ${'●'.repeat(spec.ratings.corner)}${'○'.repeat(5 - spec.ratings.corner)}
-        DRF ${'●'.repeat(spec.ratings.drift)}${'○'.repeat(5 - spec.ratings.drift)}
+        <span class="stat">SPD ${'●'.repeat(spec.ratings.speed)}${'○'.repeat(5 - spec.ratings.speed)}</span>
+        <span class="stat">ACC ${'●'.repeat(spec.ratings.accel)}${'○'.repeat(5 - spec.ratings.accel)}</span>
+        <span class="stat">CRN ${'●'.repeat(spec.ratings.corner)}${'○'.repeat(5 - spec.ratings.corner)}</span>
+        <span class="stat">DRF ${'●'.repeat(spec.ratings.drift)}${'○'.repeat(5 - spec.ratings.drift)}</span>
       </span>`;
     card.addEventListener('click', () => onSelectCar(spec.id));
     carGrid.appendChild(card);
