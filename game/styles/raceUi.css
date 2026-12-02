@@ -106,16 +106,17 @@ html, body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: 14px;
-  padding: 28px;
+  padding: 28px 16px 20px;
   background: linear-gradient(180deg, rgba(4, 8, 14, 0.55), rgba(4, 8, 14, 0.78));
   overflow-y: auto;
 }
 .screen[hidden] { display: none !important; }
+#screenTitle, #screenPause { justify-content: center; }
 
 .gameTitle {
-  font-size: 76px;
+  font-size: clamp(44px, 11vw, 76px);
   font-weight: 900;
   letter-spacing: 0.05em;
   margin: 0;
@@ -156,7 +157,8 @@ html, body {
   pointer-events: auto;
   font: inherit;
   text-align: left;
-  width: 238px;
+  flex: 1 1 168px;
+  max-width: 252px;
   padding: 13px 15px;
   border-radius: 14px;
   border: 2px solid rgba(255,255,255,0.22);
@@ -171,10 +173,17 @@ html, body {
 .cardStats { display: block; font-size: 11.5px; letter-spacing: 0.08em; opacity: 0.9; line-height: 1.6; }
 
 .modeRow { display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }
+#screenGarage .modeRow, #screenResults .modeRow {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 8px 4px;
+  background: linear-gradient(180deg, transparent, rgba(4, 8, 14, 0.88) 40%);
+  z-index: 2;
+}
 
 .resultsTable {
   border-collapse: collapse;
-  min-width: 560px;
+  width: min(560px, 100%);
   background: rgba(8, 12, 18, 0.66);
   border-radius: 12px;
   overflow: hidden;
@@ -188,3 +197,26 @@ html, body {
 .resultsTable th { font-size: 12.5px; letter-spacing: 0.14em; opacity: 0.75; }
 .resultsTable td:nth-child(2), .resultsTable th:nth-child(2) { text-align: left; }
 .resultsTable .playerRow { background: rgba(255, 214, 10, 0.16); font-weight: 700; }
+
+/* Narrow screens (phones): compact cards in two columns, smaller
+   type, and a results table that fits the width. */
+@media (max-width: 620px) {
+  .screen { gap: 10px; padding: 18px 10px 14px; }
+  .screenTitle { font-size: 30px; }
+  .groupLabel { font-size: 12px; margin-top: 4px; }
+  .card { flex-basis: 148px; padding: 10px 11px; border-radius: 11px; }
+  .cardName { font-size: 15px; }
+  .cardTag { font-size: 11px; margin: 3px 0 5px; }
+  .cardStats { font-size: 10.5px; }
+  .cardGrid { gap: 8px; }
+  .bigButton { font-size: 16px; padding: 11px 18px; }
+  .resultsTable th, .resultsTable td { padding: 7px 8px; font-size: 13.5px; }
+  #hudPos { font-size: 22px; }
+  #hudLap { font-size: 15px; }
+  #minimap { width: 118px; height: 90px; }
+  #hudClock { font-size: 19px; }
+  #hudBanner { font-size: 24px; }
+  #hudSpeed { font-size: 40px; }
+  .rpmTrack, .boostTrack { width: 168px; }
+  #hudHint { display: none; }
+}
