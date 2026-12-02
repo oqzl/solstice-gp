@@ -217,6 +217,11 @@ body.touch #hudHint { display: block; font-size: 11.5px; max-width: 62vw; }
 }
 .card:hover { border-color: rgba(255,255,255,0.55); }
 .card.selected { border-color: #ffd60a; background: rgba(46, 38, 6, 0.8); }
+/* The 3D preview lives in the card's background layer so it costs
+   no extra layout height; the text sits over a soft inner shade. */
+.carCard { position: relative; overflow: hidden; min-height: 176px; display: flex; flex-direction: column; justify-content: flex-end; box-shadow: inset 0 -70px 55px -35px rgba(4, 7, 13, 0.9), inset 0 46px 40px -30px rgba(4, 7, 13, 0.55); }
+.carCard > span { position: relative; z-index: 1; text-shadow: 0 1px 5px rgba(0, 0, 0, 0.9); }
+.cardPreview { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
 .cardName { display: block; font-size: 17.5px; font-weight: 800; }
 .cardTag { display: block; font-size: 12px; opacity: 0.78; margin: 4px 0 7px; line-height: 1.45; }
 .cardStats { display: grid; grid-template-columns: 1fr 1fr; gap: 1px 12px; font-size: 11.5px; letter-spacing: 0.08em; opacity: 0.9; line-height: 1.6; }
@@ -267,6 +272,7 @@ body.touch #hudHint { display: block; font-size: 11.5px; max-width: 62vw; }
   .cardName { font-size: 14.5px; }
   .cardTag { font-size: 10.5px; margin: 2px 0 4px; line-height: 1.3; }
   .cardStats { font-size: 10px; letter-spacing: 0.4px; gap: 0 8px; line-height: 1.45; }
+  .carCard { min-height: 158px; }
   #screenGarage .modeRow .bigButton { font-size: 15px; }
   .cardGrid { gap: 8px; }
   .bigButton { font-size: 16px; padding: 11px 18px; }

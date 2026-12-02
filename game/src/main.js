@@ -21,6 +21,7 @@ import { RaceDirector } from './race/raceDirector.js';
 import { GhostRecorder, GhostPlayback } from './race/ghostRecorder.js';
 import { buildCarMesh, poseCarMesh } from './render/carMeshFactory.js';
 import { RaceScene } from './render/raceScene.js';
+import { GaragePreviews } from './render/garagePreview.js';
 import { VisualEffects, SlipstreamStreaks } from './render/visualEffects.js';
 import { EngineAudio } from './audio/engineAudio.js';
 import { RaceHud, renderGarage, renderResults } from './ui/raceHud.js';
@@ -190,6 +191,7 @@ function togglePause() {
   hud.showScreen(paused ? 'screenPause' : null);
 }
 
+let garagePreviews = null;
 function showGarageRefresh() {
   renderGarage({
     cars: CAR_SPECS,
@@ -201,6 +203,9 @@ function showGarageRefresh() {
     onRace: () => startRace('race'),
     onTimeTrial: () => startRace('timetrial'),
   });
+  if (!garagePreviews) garagePreviews = new GaragePreviews();
+  garagePreviews.mount(document.getElementById('garageCars'));
+  garagePreviews.setSelected(selection.carId);
   hud.showScreen('screenGarage');
   appState = 'garage';
 }
@@ -250,6 +255,7 @@ function loop(now) {
     return;
   }
   if (!race || appState !== 'race' || paused) {
+    if (appState === 'garage' && garagePreviews) garagePreviews.tick(dt);
     if (race && (appState === 'race' || appState === 'results')) race.scene.render();
     return;
   }

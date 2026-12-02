@@ -173,8 +173,9 @@ export function renderGarage({ cars, tracks, selectedCar, selectedTrack, onSelec
   carGrid.innerHTML = '';
   for (const spec of cars) {
     const card = document.createElement('button');
-    card.className = `card${spec.id === selectedCar ? ' selected' : ''}`;
+    card.className = `card carCard${spec.id === selectedCar ? ' selected' : ''}`;
     card.innerHTML = `
+      <canvas class="cardPreview" data-car="${spec.id}" width="440" height="280"></canvas>
       <span class="cardName">${spec.name}</span>
       <span class="cardTag">${spec.tagline}</span>
       <span class="cardStats">
