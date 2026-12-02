@@ -1,108 +1,141 @@
-// SOLSTICE GP — car catalogue.
-// Four original machines, each with a silhouette the player can recognise
-// from across the track and a distinct handling personality. Ratings in the
-// design sheet (top speed / acceleration / cornering / drift, out of 5) are
-// translated here into physical numbers the physics step consumes.
+// SOLSTICE GP — machine catalogue.
+// Four original cars with distinct silhouettes and driving characters.
+// Performance is expressed in physical units (m/s, m/s^2, kg) plus a
+// per-gear ratio table and a simple torque curve, so the physics module
+// can stay data-driven.
+
+export const GEAR_COUNT = 6;
+
+function torqueCurve(peakTorque, peakRpm, maxRpm) {
+  // Returns a function rpm -> torque multiplier in [0, 1].
+  return (rpm) => {
+    const t = Math.min(Math.max(rpm / maxRpm, 0), 1);
+    const peak = peakRpm / maxRpm;
+    const base = t < peak
+      ? 0.55 + 0.45 * (t / peak)
+      : 1 - 0.35 * ((t - peak) / (1 - peak));
+    return Math.max(0.25, base) * peakTorque;
+  };
+}
 
 export const CAR_SPECS = [
   {
     id: 'aurelia-gt4',
     name: 'Aurelia GT-4',
-    silhouette: 'gt-coupe',
-    bodyColor: 0xd8402a,
-    accentColor: 0x1c1e24,
-    ratings: { topSpeed: 4, acceleration: 4, cornering: 4, drift: 5 },
-    topSpeedMs: 63,
-    engineForce: 15.5,
-    brakeForce: 26,
-    grip: 9.2,
-    driftGrip: 3.4,
-    driftChargeRate: 0.62,
-    turnRate: 1.62,
-    drag: 0.0038,
-    engineTone: 1.0,
-    description: 'Balanced GT coupe. Wide fenders, big rear wing, forgiving drift.',
+    silhouette: 'gt',
+    tagline: 'Wide-fender GT coupe. Balanced everywhere, happiest sideways.',
+    color: 0xd8402a,
+    accent: 0x1c1e24,
+    mass: 1240,
+    topSpeed: 68, // m/s  (~245 km/h)
+    engineForce: 9800,
+    brakeDecel: 13.5,
+    cornerGrip: 1.02,
+    driftEase: 1.25,
+    drag: 0.32,
+    idleRpm: 1100,
+    maxRpm: 7600,
+    shiftRpm: 7100,
+    gearRatios: [3.1, 2.25, 1.72, 1.38, 1.14, 0.95],
+    finalDrive: 3.6,
+    wheelRadius: 0.34,
+    torqueAt: torqueCurve(430, 4200, 7600),
+    ratings: { speed: 4, accel: 4, corner: 4, drift: 5 },
   },
   {
     id: 'vortex-f09',
     name: 'Vortex F-09',
-    silhouette: 'open-wheel',
-    bodyColor: 0x2456d8,
-    accentColor: 0xf2f4f8,
-    ratings: { topSpeed: 4, acceleration: 4, cornering: 5, drift: 3 },
-    topSpeedMs: 64,
-    engineForce: 15.0,
-    brakeForce: 30,
-    grip: 11.4,
-    driftGrip: 4.6,
-    driftChargeRate: 0.4,
-    turnRate: 1.86,
-    drag: 0.0042,
-    engineTone: 1.35,
-    description: 'Exposed open wheels and the strongest brakes on the grid.',
+    silhouette: 'open',
+    tagline: 'Open-wheel formula car. Braking and fast corners are its home.',
+    color: 0x2456c8,
+    accent: 0xf2f4f6,
+    mass: 690,
+    topSpeed: 66,
+    engineForce: 7600,
+    brakeDecel: 16.5,
+    cornerGrip: 1.22,
+    driftEase: 0.8,
+    drag: 0.38,
+    idleRpm: 2400,
+    maxRpm: 11800,
+    shiftRpm: 11200,
+    gearRatios: [2.9, 2.2, 1.75, 1.45, 1.22, 1.04],
+    finalDrive: 4.1,
+    wheelRadius: 0.33,
+    torqueAt: torqueCurve(290, 8200, 11800),
+    ratings: { speed: 4, accel: 4, corner: 5, drift: 3 },
   },
   {
     id: 'kestrel-b86',
     name: 'Kestrel B-86',
-    silhouette: 'wedge-hatch',
-    bodyColor: 0xf2b21a,
-    accentColor: 0x2a2c30,
-    ratings: { topSpeed: 3, acceleration: 5, cornering: 4, drift: 5 },
-    topSpeedMs: 58,
-    engineForce: 18.5,
-    brakeForce: 25,
-    grip: 9.8,
-    driftGrip: 3.1,
-    driftChargeRate: 0.7,
-    turnRate: 1.78,
-    drag: 0.0046,
-    engineTone: 1.12,
-    description: 'Angular eighties wedge hatch. Violent launch, loves hairpins.',
+    silhouette: 'wedge',
+    tagline: '80s wedge hatch with a roof scoop. Violent launch, loves hairpins.',
+    color: 0xf2b41c,
+    accent: 0x2a2c30,
+    mass: 980,
+    topSpeed: 61,
+    engineForce: 8900,
+    brakeDecel: 14.5,
+    cornerGrip: 1.1,
+    driftEase: 1.3,
+    drag: 0.34,
+    idleRpm: 1200,
+    maxRpm: 8200,
+    shiftRpm: 7700,
+    gearRatios: [3.3, 2.4, 1.85, 1.5, 1.24, 1.03],
+    finalDrive: 3.9,
+    wheelRadius: 0.32,
+    torqueAt: torqueCurve(380, 4600, 8200),
+    ratings: { speed: 3, accel: 5, corner: 4, drift: 5 },
   },
   {
     id: 'obsidian-lmx',
     name: 'Obsidian LM-X',
-    silhouette: 'prototype',
-    bodyColor: 0xe9e6df,
-    accentColor: 0x0f8a5f,
-    ratings: { topSpeed: 5, acceleration: 3, cornering: 4, drift: 3 },
-    topSpeedMs: 69,
-    engineForce: 13.8,
-    brakeForce: 24,
-    grip: 10.2,
-    driftGrip: 4.2,
-    driftChargeRate: 0.36,
-    turnRate: 1.58,
-    drag: 0.0031,
-    engineTone: 0.88,
-    description: 'Low prototype with a shark fin. Built for slipstream top speed.',
+    silhouette: 'lm',
+    tagline: 'Low canopy endurance prototype. Top speed and slipstream king.',
+    color: 0xe8e6df,
+    accent: 0x0f7a5c,
+    mass: 890,
+    topSpeed: 74,
+    engineForce: 8400,
+    brakeDecel: 14,
+    cornerGrip: 1.08,
+    driftEase: 0.85,
+    drag: 0.26,
+    idleRpm: 1500,
+    maxRpm: 9400,
+    shiftRpm: 8900,
+    gearRatios: [2.95, 2.2, 1.7, 1.38, 1.15, 0.97],
+    finalDrive: 3.4,
+    wheelRadius: 0.35,
+    torqueAt: torqueCurve(410, 5600, 9400),
+    ratings: { speed: 5, accel: 3, corner: 4, drift: 3 },
   },
 ];
 
-export function getCarSpec(id) {
-  return CAR_SPECS.find((car) => car.id === id) ?? CAR_SPECS[0];
+export function carSpecById(id) {
+  return CAR_SPECS.find((spec) => spec.id === id) || CAR_SPECS[0];
 }
 
-// Six automatic gears. Each gear owns an rpm band; the physics step reports
-// speed and this table turns it into rpm, gear number and shift events.
-export const GEAR_RATIOS = [0, 3.4, 2.5, 1.95, 1.58, 1.3, 1.08];
-export const REDLINE_RPM = 8200;
-export const IDLE_RPM = 1100;
-
-export function computeGearAndRpm(speedMs, spec) {
-  const kmh = Math.abs(speedMs) * 3.6;
-  const gearTopKmh = [0, 62, 96, 132, 168, 208, 262];
-  let gear = 1;
-  while (gear < 6 && kmh > gearTopKmh[gear]) gear += 1;
-  const floor = gear === 1 ? 0 : gearTopKmh[gear - 1];
-  const span = Math.max(1, gearTopKmh[gear] - floor);
-  const frac = Math.min(1, Math.max(0, (kmh - floor) / span));
-  const rpm = IDLE_RPM + frac * (REDLINE_RPM - IDLE_RPM) * (spec ? 0.96 + spec.engineTone * 0.04 : 1);
-  return { gear, rpm: Math.round(rpm), frac };
+// Wheel rpm for a ground speed, and the engine rpm that follows from it
+// in a given gear. Used by the physics step to place the engine note.
+export function engineRpmForSpeed(spec, gearIndex, speed) {
+  const wheelRpm = (speed / spec.wheelRadius) * (60 / (2 * Math.PI));
+  const ratio = spec.gearRatios[gearIndex] * spec.finalDrive;
+  return wheelRpm * ratio;
 }
 
-export function torqueCurve(rpm) {
-  // Bell-shaped torque: weak at idle, strongest mid-range, fading at redline.
-  const x = (rpm - IDLE_RPM) / (REDLINE_RPM - IDLE_RPM);
-  return 0.45 + 0.75 * Math.sin(Math.min(1, Math.max(0, x)) * Math.PI * 0.82);
+// The gear whose ratio keeps the engine closest to its power band.
+export function bestGearForSpeed(spec, speed) {
+  let best = 0;
+  let bestScore = Infinity;
+  for (let g = 0; g < GEAR_COUNT; g += 1) {
+    const rpm = engineRpmForSpeed(spec, g, Math.max(speed, 0.01));
+    const score = Math.abs(rpm - spec.shiftRpm * 0.82) + (rpm > spec.maxRpm ? 100000 : 0);
+    if (score < bestScore) {
+      bestScore = score;
+      best = g;
+    }
+  }
+  return best;
 }

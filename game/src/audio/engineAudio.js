@@ -1,46 +1,35 @@
 // SOLSTICE GP — procedural Web Audio.
-// No audio files: the engine is two detuned oscillators through a low-pass
-// filter tracking rpm, tyre squeal is band-passed noise tracking lateral
-// slip, and every beep, chime and fanfare is scheduled oscillator notes.
-// The context is created lazily on the first user gesture (browser policy).
+// Every sound is synthesized: the engine is two detuned oscillators
+// through a low-pass filter tracking rpm, tyre squeal is band-passed
+// noise, and the beeps, chimes and fanfare are scheduled oscillator
+// envelopes. No audio files, no network.
 
 export class EngineAudio {
   constructor() {
     this.ctx = null;
     this.muted = false;
-    this.master = null;
-    this.engineOscA = null;
-    this.engineOscB = null;
-    this.engineFilter = null;
-    this.engineGain = null;
-    this.noiseSource = null;
-    this.noiseFilter = null;
-    this.noiseGain = null;
+    this.started = false;
   }
 
-  ensureContext() {
-    if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume();
-      return this.ctx;
-    }
-    const AudioCtor = window.AudioContext || window.webkitAudioContext;
-    if (!AudioCtor) return null;
-    const ctx = new AudioCtor();
-    this.ctx = ctx;
-    this.master = ctx.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.5;
-    this.master.connect(ctx.destination);
+  start() {
+    if (this.started) return;
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    this.ctx = new Ctx();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = 0.5;
+    this.master.connect(this.ctx.destination);
 
-    // Engine voice.
-    this.engineOscA = ctx.createOscillator();
+    // Engine: saw + square oscillators, low-pass follows rpm.
+    this.engineOscA = this.ctx.createOscillator();
     this.engineOscA.type = 'sawtooth';
-    this.engineOscB = ctx.createOscillator();
+    this.engineOscB = this.ctx.createOscillator();
     this.engineOscB.type = 'square';
-    this.engineFilter = ctx.createBiquadFilter();
+    this.engineFilter = this.ctx.createBiquadFilter();
     this.engineFilter.type = 'lowpass';
-    this.engineFilter.Q.value = 2.5;
-    this.engineGain = ctx.createGain();
-    this.engineGain.gain.value = 0;
+    this.engineFilter.frequency.value = 420;
+    this.engineGain = this.ctx.createGain();
+    this.engineGain.gain.value = 0.0;
     this.engineOscA.connect(this.engineFilter);
     this.engineOscB.connect(this.engineFilter);
     this.engineFilter.connect(this.engineGain);
@@ -48,85 +37,103 @@ export class EngineAudio {
     this.engineOscA.start();
     this.engineOscB.start();
 
-    // Tyre / wind noise voice.
-    const buffer = ctx.createBuffer(1, ctx.sampleRate * 1.2, ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
-    this.noiseSource = ctx.createBufferSource();
-    this.noiseSource.buffer = buffer;
+    // Tyre squeal: looped noise buffer through a band-pass.
+    const noiseLen = this.ctx.sampleRate * 1.2;
+    const noiseBuf = this.ctx.createBuffer(1, noiseLen, this.ctx.sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    for (let i = 0; i < noiseLen; i += 1) data[i] = Math.random() * 2 - 1;
+    this.noiseSource = this.ctx.createBufferSource();
+    this.noiseSource.buffer = noiseBuf;
     this.noiseSource.loop = true;
-    this.noiseFilter = ctx.createBiquadFilter();
-    this.noiseFilter.type = 'bandpass';
-    this.noiseFilter.frequency.value = 900;
-    this.noiseFilter.Q.value = 1.6;
-    this.noiseGain = ctx.createGain();
-    this.noiseGain.gain.value = 0;
-    this.noiseSource.connect(this.noiseFilter);
-    this.noiseFilter.connect(this.noiseGain);
-    this.noiseGain.connect(this.master);
+    this.skidFilter = this.ctx.createBiquadFilter();
+    this.skidFilter.type = 'bandpass';
+    this.skidFilter.frequency.value = 880;
+    this.skidFilter.Q.value = 6;
+    this.skidGain = this.ctx.createGain();
+    this.skidGain.gain.value = 0;
+    this.noiseSource.connect(this.skidFilter);
+    this.skidFilter.connect(this.skidGain);
+    this.skidGain.connect(this.master);
     this.noiseSource.start();
-    return ctx;
+    this.noiseBuffer = noiseBuf;
+    this.started = true;
   }
 
-  setMuted(muted) {
-    this.muted = muted;
-    if (this.master && this.ctx) {
-      this.master.gain.setTargetAtTime(muted ? 0 : 0.5, this.ctx.currentTime, 0.05);
-    }
-    return this.muted;
-  }
-
-  // Continuous voices, called every frame while racing.
-  updateEngine(state, tone = 1) {
-    if (!this.ctx || this.muted) return;
+  setEngine(rpmRatio, throttle, speedRatio) {
+    if (!this.started || this.muted) return;
     const t = this.ctx.currentTime;
-    const rpmFrac = Math.min(1, Math.max(0, (state.rpm - 1100) / 7100));
-    const base = (55 + rpmFrac * 165) * tone;
-    this.engineOscA.frequency.setTargetAtTime(base, t, 0.03);
-    this.engineOscB.frequency.setTargetAtTime(base * 1.5 + 3, t, 0.03);
-    this.engineFilter.frequency.setTargetAtTime(320 + rpmFrac * 2100 + (state.boosting ? 700 : 0), t, 0.05);
-    const throttleGlow = Math.abs(state.speed) > 0.5 ? 0.05 + rpmFrac * 0.075 : 0.028;
-    this.engineGain.gain.setTargetAtTime(throttleGlow, t, 0.06);
-
-    const slip = Math.abs(state.lateralSpeed);
-    const squeal = state.drifting || slip > 2.6 ? Math.min(0.11, 0.03 + slip * 0.014) : 0;
-    const gravel = state.surface === 'gravel' && Math.abs(state.speed) > 4 ? 0.05 : 0;
-    this.noiseFilter.frequency.setTargetAtTime(state.surface === 'gravel' ? 420 : 850 + slip * 60, t, 0.05);
-    this.noiseGain.gain.setTargetAtTime(Math.max(squeal, gravel), t, 0.05);
+    const freq = 52 + rpmRatio * 218;
+    this.engineOscA.frequency.setTargetAtTime(freq, t, 0.03);
+    this.engineOscB.frequency.setTargetAtTime(freq * 0.5 + 3, t, 0.03);
+    this.engineFilter.frequency.setTargetAtTime(360 + rpmRatio * 2100 + throttle * 500, t, 0.05);
+    this.engineGain.gain.setTargetAtTime(0.05 + throttle * 0.075 + speedRatio * 0.03, t, 0.06);
   }
 
-  stopEngine() {
-    if (!this.ctx) return;
+  setSkid(amount) {
+    if (!this.started || this.muted) return;
     const t = this.ctx.currentTime;
-    this.engineGain.gain.setTargetAtTime(0, t, 0.05);
-    this.noiseGain.gain.setTargetAtTime(0, t, 0.05);
+    this.skidGain.gain.setTargetAtTime(Math.min(0.16, amount * 0.16), t, 0.05);
+    this.skidFilter.frequency.setTargetAtTime(760 + amount * 420, t, 0.05);
   }
 
-  beep(freq = 440, durMs = 160, type = 'square', gain = 0.16, whenMs = 0) {
-    const ctx = this.ensureContext();
-    if (!ctx || this.muted) return;
-    const t = ctx.currentTime + whenMs / 1000;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
+  blip(freq, dur, type = 'square', gain = 0.12, when = 0) {
+    if (!this.started || this.muted) return;
+    const t = this.ctx.currentTime + when;
+    const osc = this.ctx.createOscillator();
     osc.type = type;
     osc.frequency.value = freq;
-    g.gain.setValueAtTime(gain, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + durMs / 1000);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(gain, t + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
     osc.connect(g);
     g.connect(this.master);
     osc.start(t);
-    osc.stop(t + durMs / 1000 + 0.02);
+    osc.stop(t + dur + 0.05);
   }
 
-  startLampBeep() { this.beep(392, 180, 'square', 0.15); }
-  goBeep() { this.beep(784, 420, 'square', 0.18); }
-  lapChime() { this.beep(660, 120, 'sine', 0.14); this.beep(990, 200, 'sine', 0.12, 110); }
-  contactScrape() { this.beep(140, 90, 'sawtooth', 0.1); }
-  boostWhoosh() { this.beep(220, 300, 'sawtooth', 0.05); this.beep(440, 300, 'sawtooth', 0.04, 60); }
+  beep(final) {
+    this.blip(final ? 880 : 440, final ? 0.42 : 0.16, 'square', 0.14);
+  }
 
-  finishFanfare() {
-    const notes = [523, 659, 784, 1047];
-    notes.forEach((freq, i) => this.beep(freq, 260, 'triangle', 0.16, i * 150));
-    this.beep(1319, 520, 'triangle', 0.14, 640);
+  lapChime() {
+    this.blip(660, 0.14, 'sine', 0.12);
+    this.blip(990, 0.22, 'sine', 0.12, 0.1);
+  }
+
+  scrape() {
+    if (!this.started || this.muted) return;
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuffer;
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'highpass';
+    filter.frequency.value = 1800;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.16, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.22);
+    src.connect(filter);
+    filter.connect(g);
+    g.connect(this.master);
+    src.start(t);
+    src.stop(t + 0.25);
+  }
+
+  boostWhoosh() {
+    this.blip(220, 0.5, 'sawtooth', 0.05);
+    this.blip(440, 0.5, 'sawtooth', 0.04, 0.05);
+  }
+
+  fanfare() {
+    const notes = [523, 659, 784, 1046, 784, 1046];
+    notes.forEach((freq, i) => {
+      this.blip(freq, 0.34, 'triangle', 0.14, i * 0.13);
+    });
+  }
+
+  toggleMute() {
+    this.muted = !this.muted;
+    if (this.master) this.master.gain.value = this.muted ? 0 : 0.5;
+    return this.muted;
   }
 }

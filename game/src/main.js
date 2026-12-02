@@ -1,552 +1,555 @@
-// SOLSTICE GP — entry point and game loop.
-// Wires the fourteen modules together: input, physics substeps, AI, race
-// direction, rendering, effects, audio and HUD. Also owns the screenshot
-// staging modes (?shot=cover|grid|braking|finish) that pose real in-game
-// scenes for the entry screenshots — the same code paths as live play,
-// frozen at composed moments.
+// SOLSTICE GP — game orchestration.
+// Wires the modules together: menu flow, grid placement, the start
+// ritual, the race loop (physics, AI, collisions, laps, effects,
+// audio, HUD), time-trial ghosts, and the screenshot staging used to
+// capture the entry's four stills from real frames (?shot=...).
 
-import { CAR_SPECS, getCarSpec } from './config/carSpecs.js';
-import { TRACK_SPECS, getTrackSpec } from './config/trackSpecs.js';
-import { TrackSpline, findSignificantCorners } from './track/trackSpline.js';
+import * as THREE from 'three';
+import { CAR_SPECS, carSpecById } from './config/carSpecs.js';
+import { TRACK_SPECS, trackSpecById } from './config/trackSpecs.js';
+import { TrackSpline } from './track/trackSpline.js';
 import {
-  createVehicleState,
-  detectSlipstream,
-  resetCarToTrack,
-  resolveCarCollision,
-  surfaceAt,
-  updateVehiclePhysics,
+  buildRoadSurfaces, buildRacingLine, buildCheckeredFinishArch,
+  buildBrakingBoards, buildStartGantry, setGantryLights,
+} from './track/trackMeshBuilder.js';
+import {
+  createVehicleState, stepVehicle, detectSlipstream,
+  resolveCarCollision, resetCarToTrack,
 } from './physics/vehiclePhysics.js';
-import { RIVAL_PROFILES, buildRivalInput, computeRubberBandFactor, createRivalDriver } from './ai/rivalDrivers.js';
-import { RaceDirector, formatRaceTime } from './race/raceDirector.js';
-import { GhostRecorder, ghostPoseAt, loadGhost } from './race/ghostRecorder.js';
-import { RaceScene } from './render/raceScene.js';
+import { RIVAL_PROFILES, createRival, updateRival } from './ai/rivalDrivers.js';
+import { RaceDirector } from './race/raceDirector.js';
+import { GhostRecorder, GhostPlayback } from './race/ghostRecorder.js';
 import { buildCarMesh, poseCarMesh } from './render/carMeshFactory.js';
-import { VisualEffects } from './render/visualEffects.js';
+import { RaceScene } from './render/raceScene.js';
+import { VisualEffects, SlipstreamStreaks } from './render/visualEffects.js';
 import { EngineAudio } from './audio/engineAudio.js';
-import { RaceHud, ordinal } from './ui/raceHud.js';
+import { RaceHud, renderGarage, renderResults } from './ui/raceHud.js';
 
-const params = new URLSearchParams(location.search);
-const shotMode = params.get('shot');
-
+const stage = document.getElementById('stage');
 const hud = new RaceHud();
 const audio = new EngineAudio();
-const scene = new RaceScene(document.getElementById('race-canvas'));
+const ghostRecorder = new GhostRecorder();
 
-const selection = {
-  carId: params.get('car') || 'aurelia-gt4',
-  trackId: params.get('track') || 'azure-cliff',
-  mode: 'single',
-};
+const selection = { carId: 'aurelia-gt4', trackId: 'azure-cliff' };
+let appState = 'title'; // title | garage | race | results
+let paused = false;
+let race = null;
+let staging = null;
 
-let spline = null;
-let effects = null;
-let cars = []; // {state, visual, driver|null, isPlayer, name}
-let director = null;
-let ghost = null;
-let ghostVisual = null;
-let recorder = null;
-let appPhase = 'title'; // title | garage | prelights | racing | paused | results | shot
-let prelightsTimer = 0;
-let finishTimer = -1;
-let launchPowerUntil = 0;
-let launchPowerScale = 1;
-let hintVisible = true;
-let racingLineVisible = true;
-let lastFrameMs = performance.now();
-let wrongWayTrack = { dist: 0, timer: 0, wrong: false };
-
-// ---------------------------------------------------------------- input
 const keys = new Set();
-let mouseSteer = null;
-let mouseThrottle = false;
-window.addEventListener('keydown', (e) => {
-  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
-  keys.add(e.code);
-  if (e.code === 'KeyC' && appPhase === 'racing') scene.cycleCamera();
-  if (e.code === 'KeyL' && spline) { racingLineVisible = !racingLineVisible; scene.setRacingLineVisible(racingLineVisible); }
-  if (e.code === 'KeyM') audio.setMuted(!audio.muted);
-  if (e.code === 'KeyH') { hintVisible = !hintVisible; hud.setHintVisible(hintVisible); }
-  if (e.code === 'KeyR' && (appPhase === 'racing' || appPhase === 'paused' || appPhase === 'results')) startRace(selection.mode);
-  if ((e.code === 'KeyP' || e.code === 'Escape')) {
-    if (appPhase === 'racing') { appPhase = 'paused'; hud.showScreen('pause'); audio.stopEngine(); }
-    else if (appPhase === 'paused') { appPhase = 'racing'; hud.hideScreens(); }
-  }
-});
-window.addEventListener('keyup', (e) => keys.delete(e.code));
-window.addEventListener('pointermove', (e) => {
-  if (e.buttons > 0) mouseSteer = Math.max(-1, Math.min(1, (e.clientX / window.innerWidth - 0.5) * 2.2));
-});
-window.addEventListener('pointerdown', (e) => {
-  audio.ensureContext();
-  if (appPhase === 'racing' && e.target === scene.renderer.domElement) mouseThrottle = true;
-});
-window.addEventListener('pointerup', () => { mouseThrottle = false; mouseSteer = null; });
-window.addEventListener('contextmenu', (e) => { if (appPhase === 'racing') e.preventDefault(); });
+let pointerSteer = 0;
+let pointerThrottle = false;
 
-function readPlayerInput() {
-  const steerKey = (keys.has('KeyA') || keys.has('ArrowLeft') ? -1 : 0) + (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0);
+addEventListener('keydown', (ev) => {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(ev.code)) ev.preventDefault();
+  keys.add(ev.code);
+  if (!race) return;
+  if (ev.code === 'KeyC') race.scene.cycleCamera();
+  if (ev.code === 'KeyL') race.racingLine.visible = !race.racingLine.visible;
+  if (ev.code === 'KeyH') hud.toggleHint();
+  if (ev.code === 'KeyM') audio.toggleMute();
+  if (ev.code === 'KeyR' && appState === 'race') startRace(race.mode);
+  if ((ev.code === 'KeyP' || ev.code === 'Escape') && appState === 'race') togglePause();
+});
+addEventListener('keyup', (ev) => keys.delete(ev.code));
+stage.addEventListener('pointerdown', (ev) => {
+  if (appState !== 'race') return;
+  pointerThrottle = true;
+  pointerSteer = ev.clientX < innerWidth / 2 ? -0.8 : 0.8;
+});
+addEventListener('pointerup', () => {
+  pointerThrottle = false;
+  pointerSteer = 0;
+});
+stage.addEventListener('contextmenu', (ev) => ev.preventDefault());
+
+function playerInput() {
+  const left = keys.has('KeyA') || keys.has('ArrowLeft');
+  const right = keys.has('KeyD') || keys.has('ArrowRight');
   return {
-    throttle: keys.has('KeyW') || keys.has('ArrowUp') || mouseThrottle ? 1 : 0,
+    throttle: keys.has('KeyW') || keys.has('ArrowUp') || pointerThrottle ? 1 : 0,
     brake: keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0,
-    steer: mouseSteer != null ? mouseSteer : steerKey,
+    steer: (left ? -1 : 0) + (right ? 1 : 0) + pointerSteer,
     drift: keys.has('Space'),
     boost: keys.has('ShiftLeft') || keys.has('ShiftRight'),
   };
 }
 
-// ---------------------------------------------------------------- setup
-function loadTrack(trackId) {
-  const spec = getTrackSpec(trackId);
-  spline = new TrackSpline(spec);
-  scene.loadTrack(spline, spec);
-  scene.setRacingLineVisible(racingLineVisible);
-  effects = new VisualEffects(scene.scene);
-  hud.prepareMinimap(spline);
-  return spec;
+function gridSlot(index, spline) {
+  // Two columns behind the finish line, staggered by row.
+  const row = Math.floor(index / 2);
+  const col = index % 2 === 0 ? -1 : 1;
+  return { dist: spline.length - 26 - row * 11, lateral: col * 3.1 };
 }
 
-function makeCar(spec, slot, name, isPlayer, driver = null) {
-  const state = createVehicleState(spec, slot.x, slot.z, slot.heading, slot.y);
-  surfaceAt(spline, state);
-  const visual = buildCarMesh(spec, {});
-  scene.addToScene(visual.group);
-  const car = { state, visual, driver, isPlayer, name };
-  cars.push(car);
-  return car;
-}
+function buildRace(mode) {
+  const trackSpec = trackSpecById(selection.trackId);
+  const spline = new TrackSpline(trackSpec);
+  const scene = new RaceScene(stage, trackSpec, spline);
+  scene.scene.add(buildRoadSurfaces(spline));
+  const racingLine = buildRacingLine(spline);
+  scene.scene.add(racingLine);
+  scene.scene.add(buildCheckeredFinishArch(spline));
+  scene.scene.add(buildBrakingBoards(spline));
+  const gantry = buildStartGantry(spline);
+  scene.scene.add(gantry);
 
-function clearCars() {
-  for (const car of cars) scene.removeFromScene(car.visual.group);
-  cars = [];
-  if (ghostVisual) { scene.removeFromScene(ghostVisual.group); ghostVisual = null; }
+  const effects = new VisualEffects(scene.scene);
+  const streaks = new SlipstreamStreaks(scene.scene);
+  const director = new RaceDirector({ mode, totalLaps: 3, spline });
+  director.register('player', true);
+
+  const playerSpec = carSpecById(selection.carId);
+  const playerSlot = gridSlot(5, spline);
+  const playerState = createVehicleState(playerSpec, spline, playerSlot.dist, playerSlot.lateral);
+  const playerMesh = buildCarMesh(playerSpec);
+  scene.scene.add(playerMesh);
+
+  const rivals = [];
+  const rivalMeshes = [];
+  if (mode === 'race') {
+    RIVAL_PROFILES.forEach((profile, i) => {
+      const spec = carSpecById(profile.carId);
+      const slot = gridSlot(i, spline);
+      const rival = createRival(profile, spec, spline, slot.dist, slot.lateral);
+      rivals.push(rival);
+      const mesh = buildCarMesh(spec);
+      scene.scene.add(mesh);
+      rivalMeshes.push(mesh);
+      director.register(profile.name, false);
+    });
+  }
+
+  let ghost = null;
+  let ghostMesh = null;
+  if (mode === 'timetrial') {
+    const record = ghostRecorder.load(selection.trackId, selection.carId);
+    if (record) {
+      ghost = new GhostPlayback(record);
+      ghostMesh = buildCarMesh(playerSpec);
+      ghostMesh.traverse((obj) => {
+        if (obj.material) {
+          obj.material = obj.material.clone();
+          obj.material.transparent = true;
+          obj.material.opacity = 0.35;
+        }
+      });
+      scene.scene.add(ghostMesh);
+    }
+    ghostRecorder.start(selection.trackId, selection.carId);
+  }
+
+  hud.resetMinimap();
+  return {
+    mode, trackSpec, spline, scene, racingLine, gantry, effects, streaks,
+    director, playerState, playerMesh, rivals, rivalMeshes, ghost, ghostMesh,
+    started: false, finishedShown: false, resetBannerTimer: 0,
+    names: new Map([['player', 'YOU']]),
+  };
 }
 
 function startRace(mode) {
-  selection.mode = mode;
-  audio.ensureContext();
-  const trackSpec = loadTrack(selection.trackId);
-  clearCars();
-  director = new RaceDirector(spline, trackSpec.laps);
-  const playerSpec = getCarSpec(selection.carId);
-  const rivals = mode === 'single' ? RIVAL_PROFILES.map(createRivalDriver) : [];
-  rivals.forEach((driver, i) => {
-    const slot = director.gridSlot(i);
-    const car = makeCar(driver.spec, slot, driver.name, false, driver);
-    director.register(car.state, driver.name, false);
-  });
-  const playerSlot = director.gridSlot(rivals.length);
-  const player = makeCar(playerSpec, playerSlot, 'YOU', true);
-  director.register(player.state, 'YOU', true);
-
-  ghost = mode === 'trial' ? loadGhost(selection.trackId) : null;
-  if (ghost) {
-    ghostVisual = buildCarMesh(playerSpec, { ghost: true });
-    scene.addToScene(ghostVisual.group);
+  if (race) {
+    race.scene.renderer.dispose();
+    stage.innerHTML = '';
   }
-  recorder = mode === 'trial' ? new GhostRecorder(selection.trackId) : null;
-
-  hud.hideScreens();
+  race = buildRace(mode);
+  appState = 'race';
+  paused = false;
+  hud.showScreen(null);
   hud.showHud(true);
   hud.hideLights();
-  appPhase = 'prelights';
-  prelightsTimer = 900;
-  finishTimer = -1;
-  wrongWayTrack = { dist: 0, timer: 0, wrong: false };
+  audio.start();
 }
 
-function showGarage() {
-  appPhase = 'garage';
-  hud.showScreen('garage');
-  hud.buildGarage(selection.carId, selection.trackId, showGarageRefresh);
+function togglePause() {
+  paused = !paused;
+  hud.showScreen(paused ? 'screenPause' : null);
 }
 
-function showGarageRefresh(change) {
-  Object.assign(selection, change);
-  if (change.trackId) { loadTrack(selection.trackId); poseAttractGrid(); }
-  hud.buildGarage(selection.carId, selection.trackId, showGarageRefresh);
-}
-
-function poseAttractGrid() {
-  clearCars();
-  const tempDirector = new RaceDirector(spline, 3);
-  RIVAL_PROFILES.forEach((profile, i) => {
-    const slot = tempDirector.gridSlot(i);
-    const state = createVehicleState(getCarSpec(profile.carId), slot.x, slot.z, slot.heading, slot.y);
-    const visual = buildCarMesh(state.spec, {});
-    scene.addToScene(visual.group);
-    poseCarMesh(visual, state);
-    cars.push({ state, visual, driver: null, isPlayer: false, name: profile.name });
+function showGarageRefresh() {
+  renderGarage({
+    cars: CAR_SPECS,
+    tracks: TRACK_SPECS,
+    selectedCar: selection.carId,
+    selectedTrack: selection.trackId,
+    onSelectCar: (id) => { selection.carId = id; showGarageRefresh(); },
+    onSelectTrack: (id) => { selection.trackId = id; showGarageRefresh(); },
+    onRace: () => startRace('race'),
+    onTimeTrial: () => startRace('timetrial'),
   });
-  const slot = tempDirector.gridSlot(5);
-  const state = createVehicleState(getCarSpec(selection.carId), slot.x, slot.z, slot.heading, slot.y);
-  const visual = buildCarMesh(state.spec, {});
-  scene.addToScene(visual.group);
-  poseCarMesh(visual, state);
-  cars.push({ state, visual, driver: null, isPlayer: true, name: 'YOU' });
-}
-
-function showTitle() {
-  appPhase = 'title';
-  loadTrack(selection.trackId);
-  poseAttractGrid();
-  hud.showHud(false);
-  hud.showScreen('title');
-}
-
-// ---------------------------------------------------------------- loop
-function frame(nowMs) {
-  requestAnimationFrame(frame);
-  const dtMs = Math.min(50, nowMs - lastFrameMs);
-  lastFrameMs = nowMs;
-  const dt = dtMs / 1000;
-
-  if (appPhase === 'title' || appPhase === 'garage') {
-    // Slow orbit around the grid so the title sits over a living circuit.
-    const t = nowMs / 9000;
-    const cx = 120;
-    const cz = 80;
-    scene.poseCamera(cx + Math.cos(t) * 150, 55, cz + Math.sin(t) * 150, cx, 0, cz, 55);
-    scene.render();
-    return;
-  }
-  if (appPhase === 'shot') { scene.render(); return; }
-  if (appPhase === 'paused') { scene.render(); return; }
-
-  const player = cars.find((c) => c.isPlayer);
-  if (!player || !director) { scene.render(); return; }
-
-  if (appPhase === 'prelights') {
-    prelightsTimer -= dtMs;
-    // Revving on the grid: rpm follows the throttle even though the car holds.
-    const input = readPlayerInput();
-    player.state.rpm = 1100 + input.throttle * 5200;
-    if (prelightsTimer <= 0) {
-      director.beginLights(nowMs);
-      appPhase = 'racing';
-    }
-  } else if (director.phase === 'lights') {
-    const input = readPlayerInput();
-    player.state.rpm = 1100 + input.throttle * 5200;
-    const event = director.updateLights(dtMs, input.throttle);
-    hud.setLights(director.lightsLit, false);
-    if (event === 'lamp') audio.startLampBeep();
-    if (event === 'go') {
-      audio.goBeep();
-      hud.setLights(5, true);
-      setTimeout(() => hud.hideLights(), 700);
-      if (director.launch) {
-        hud.showBanner(director.launch.message, 1800, director.launch.perfect ? 'perfect' : '');
-        if (director.launch.perfect) { launchPowerScale = 1.3; launchPowerUntil = nowMs + 1300; player.state.boostCharge = Math.max(player.state.boostCharge, 0.85); }
-        if (director.launch.bogged) { launchPowerScale = 0.55; launchPowerUntil = nowMs + 1100; }
-      }
-      if (recorder) recorder.start();
-    }
-  } else if (director.phase === 'racing' || director.phase === 'finished') {
-    stepRace(dt, dtMs, nowMs, player);
-  }
-
-  for (const car of cars) {
-    poseCarMesh(car.visual, car.state);
-    car.visual.setBraking(car.state.speed > 1 && lastInputOf(car).brake > 0);
-    car.visual.setBoosting(car.state.boosting);
-    if (effects) effects.emitForCar(car.state, dt);
-  }
-  if (ghostVisual && ghost && director.phase === 'racing') {
-    const pose = ghostPoseAt(ghost, spline, director.raceTimeMs);
-    ghostVisual.group.position.set(pose.x, pose.y + 0.02, pose.z);
-    ghostVisual.group.rotation.y = pose.heading;
-  }
-  if (effects) {
-    effects.update(dt);
-    const draft = player.state.slipstream ? cars.find((c) => c.state !== player.state && Math.hypot(c.state.x - player.state.x, c.state.z - player.state.z) < 30)?.state : null;
-    effects.updateSlipstream(player.state, draft ?? null);
-  }
-  scene.updateCamera(player.state, effects, dt, nowMs);
-  updateHudFor(player);
-  scene.render();
-}
-
-const lastInputs = new WeakMap();
-function lastInputOf(car) {
-  return lastInputs.get(car.state) ?? { brake: 0 };
-}
-
-const stuckTimers = new WeakMap();
-
-function stepRace(dt, dtMs, nowMs, player) {
-  const allStates = cars.map((c) => c.state);
-  // Stuck recovery: a car near-stationary for seconds is wedged on the
-  // barrier or beached. AI recovers quickly; the player gets longer, and
-  // only while trying to drive, so parking on the grid stays possible.
-  if (director.phase === 'racing') {
-    for (const car of cars) {
-      const limit = car.isPlayer ? 4000 : 2500;
-      const trying = !car.isPlayer || readPlayerInput().throttle > 0;
-      if (Math.abs(car.state.speed) < 1.2 && trying) {
-        const t = (stuckTimers.get(car.state) ?? 0) + dtMs;
-        stuckTimers.set(car.state, t);
-        if (t > limit) {
-          resetCarToTrack(car.state, spline);
-          stuckTimers.set(car.state, 0);
-          if (car.isPlayer) hud.showBanner('RESET TO TRACK', 1200);
-        }
-      } else {
-        stuckTimers.set(car.state, 0);
-      }
-    }
-  }
-  const sub = 2;
-  const subDt = dt / sub;
-  for (let s = 0; s < sub; s++) {
-    for (const car of cars) {
-      let input;
-      if (car.isPlayer) {
-        input = director.phase === 'finished' ? { throttle: 0.4, brake: 0, steer: 0, drift: false, boost: false } : readPlayerInput();
-        const slip = detectSlipstream(car.state, allStates);
-        car.state.slipstream = Boolean(slip);
-        const power = nowMs < launchPowerUntil ? launchPowerScale : 1;
-        updateVehiclePhysics(car.state, input, spline, subDt, { powerScale: power * (slip ? 1.08 : 1) });
-      } else {
-        input = buildRivalInput(car.driver, car.state, spline, allStates, subDt);
-        const band = computeRubberBandFactor(car.state.trackDist, player.state.trackDist, spline);
-        car.state.slipstream = Boolean(detectSlipstream(car.state, allStates));
-        updateVehiclePhysics(car.state, input, spline, subDt, { powerScale: band });
-      }
-      lastInputs.set(car.state, input);
-      if (car.state.hitBarrier || car.state.contact) audio.contactScrape();
-      if (input.boost && car.state.boosting && s === 0) audio.boostWhoosh();
-    }
-    for (let i = 0; i < allStates.length; i++) {
-      for (let j = i + 1; j < allStates.length; j++) resolveCarCollision(allStates[i], allStates[j]);
-    }
-  }
-
-  const events = director.update(dtMs, nowMs);
-  for (const event of events) {
-    if (event.type === 'lap' && event.entry.isPlayer) {
-      audio.lapChime();
-      const entry = event.entry;
-      if (entry.lap === director.totalLaps) hud.showBanner('FINAL LAP', 2400);
-      else if (entry.lapDeltaMs != null) hud.showBanner(`LAP ${formatRaceTime(event.lapMs)}`, 1600);
-      if (recorder) recorder.record(0, player.state);
-    }
-    if (event.type === 'finish' && event.entry.isPlayer) {
-      audio.finishFanfare();
-      finishTimer = 1500;
-      if (recorder) {
-        const stored = recorder.finishAndStore(event.entry.totalMs);
-        if (stored) hud.showBanner('NEW GHOST SAVED', 2000, 'perfect');
-      }
-    }
-  }
-  if (recorder && recorder.recording) recorder.record(dtMs, player.state);
-
-  // Wrong-way: racing speed while unwrapped progress runs backwards.
-  const entry = director.entryOf(player.state);
-  wrongWayTrack.timer += dtMs;
-  if (wrongWayTrack.timer > 1600) {
-    wrongWayTrack.wrong = entry.raceDist < wrongWayTrack.dist - 6 && Math.abs(player.state.speed) > 5;
-    wrongWayTrack.dist = entry.raceDist;
-    wrongWayTrack.timer = 0;
-  }
-
-  if (finishTimer > 0) {
-    finishTimer -= dtMs;
-    if (finishTimer <= 0) showResults();
-  }
-  audio.updateEngine(player.state, player.state.spec.engineTone);
-}
-
-function updateHudFor(player) {
-  if (!director) return;
-  const entry = director.entryOf(player.state);
-  const totalCars = cars.length;
-  hud.updateHud({
-    position: selection.mode === 'trial' ? 1 : director.playerPosition(player.state),
-    totalCars,
-    lap: entry ? entry.lap : 1,
-    totalLaps: director.totalLaps,
-    raceMs: director.raceTimeMs,
-    gapMs: selection.mode === 'trial' ? null : director.gapToLeaderMs(player.state),
-    lastLapMs: entry ? entry.lastLapMs : null,
-    speedKmh: Math.abs(player.state.speed) * 3.6,
-    gear: player.state.gear,
-    rpmFrac: (player.state.rpm - 1100) / 7100,
-    boost: player.state.boostCharge,
-    wrongWay: wrongWayTrack.wrong,
-  });
-  hud.drawMinimap(cars.map((c) => ({ state: c.state, isPlayer: c.isPlayer })), player.state);
+  hud.showScreen('screenGarage');
+  appState = 'garage';
 }
 
 function showResults() {
-  appPhase = 'results';
-  audio.stopEngine();
-  const results = director.results();
-  const playerEntry = results.find((r) => r.isPlayer);
-  const note = selection.mode === 'trial'
-    ? `Time trial complete: ${formatRaceTime(playerEntry.totalMs)}. Your best run is saved as the ghost for this circuit.`
-    : `You finished ${ordinal(playerEntry.position)} of ${results.length}. Best lap ${formatRaceTime(playerEntry.bestLapMs)}.`;
-  hud.renderResults(results, playerEntry, note);
-  hud.showScreen('results');
+  const rows = race.director.results().map((row) => ({
+    ...row,
+    name: row.isPlayer ? 'YOU' : row.id,
+  }));
+  const playerRow = rows.find((r) => r.isPlayer);
+  const title = race.mode === 'timetrial'
+    ? `TIME TRIAL — ${playerRow.finished ? 'FINISH' : 'OUT OF TIME'}`
+    : `${['', '1ST', '2ND', '3RD', '4TH', '5TH', '6TH'][playerRow.position]} PLACE`;
+  const trackIndex = TRACK_SPECS.findIndex((t) => t.id === selection.trackId);
+  const nextTrack = TRACK_SPECS[(trackIndex + 1) % TRACK_SPECS.length];
+  renderResults({
+    title,
+    rows,
+    playerId: 'player',
+    nextLabel: `NEXT: ${nextTrack.name.toUpperCase()}`,
+    onGarage: showGarageRefresh,
+    onNext: () => {
+      selection.trackId = nextTrack.id;
+      startRace(race.mode);
+    },
+  });
+  hud.showScreen('screenResults');
+  hud.showHud(false);
+  appState = 'results';
+  audio.fanfare();
 }
 
-// ---------------------------------------------------------------- buttons
-document.getElementById('btn-single-race').addEventListener('click', () => { audio.ensureContext(); selection.mode = 'single'; showGarage(); });
-document.getElementById('btn-time-trial').addEventListener('click', () => { audio.ensureContext(); selection.mode = 'trial'; showGarage(); });
-document.getElementById('btn-start-race').addEventListener('click', () => startRace(selection.mode));
-document.getElementById('btn-back-title').addEventListener('click', () => showTitle());
-document.getElementById('btn-next-track').addEventListener('click', () => {
-  const idx = TRACK_SPECS.findIndex((t) => t.id === selection.trackId);
-  selection.trackId = TRACK_SPECS[(idx + 1) % TRACK_SPECS.length].id;
-  startRace(selection.mode);
-});
-document.getElementById('btn-to-garage').addEventListener('click', () => { loadTrack(selection.trackId); poseAttractGrid(); showGarage(); });
-document.getElementById('btn-resume').addEventListener('click', () => { appPhase = 'racing'; hud.hideScreens(); });
-document.getElementById('btn-quit-race').addEventListener('click', () => { loadTrack(selection.trackId); poseAttractGrid(); showGarage(); });
+function raceDistOf(director, id, state) {
+  const e = director.entry(id);
+  if (!e) return state.dist;
+  return e.raceDist;
+}
 
-// ---------------------------------------------------------------- shots
-// Screenshot staging: real cars, real track, real HUD — composed moments.
-function stageShot(name) {
-  hud.showHud(true);
-  hud.hideScreens();
-  if (name === 'grid') {
-    loadTrack('azure-cliff');
-    const d = new RaceDirector(spline, 3);
-    RIVAL_PROFILES.forEach((profile, i) => {
-      const slot = d.gridSlot(i);
-      const state = createVehicleState(getCarSpec(profile.carId), slot.x, slot.z, slot.heading, slot.y);
-      const visual = buildCarMesh(state.spec, {});
-      scene.addToScene(visual.group);
-      poseCarMesh(visual, state);
-      cars.push({ state, visual, driver: null, isPlayer: false, name: profile.name });
-      if (i === 4) { state.boostCharge = 0.4; }
-    });
-    const slot = d.gridSlot(5);
-    const state = createVehicleState(getCarSpec('aurelia-gt4'), slot.x, slot.z, slot.heading, slot.y);
-    state.speed = 9;
-    const visual = buildCarMesh(state.spec, {});
-    scene.addToScene(visual.group);
-    poseCarMesh(visual, state);
-    cars.push({ state, visual, driver: null, isPlayer: true, name: 'YOU' });
-    effects = new VisualEffects(scene.scene);
-    for (let i = 0; i < 26; i++) effects.spawnParticle(state.x, state.y + 0.3, state.z - 1.6, 0xf2f2ee, 2.2, 1.4, 2.5);
-    effects.update(0.016);
-    hud.setLights(5, true);
-    hud.drawMinimap(cars.map((c) => ({ state: c.state, isPlayer: c.isPlayer })), state);
-    hud.showBanner('PERFECT START!', 60000, 'perfect');
-    hud.updateHud({ position: 6, totalCars: 6, lap: 1, totalLaps: 3, raceMs: 0, gapMs: null, lastLapMs: null, speedKmh: 32, gear: 1, rpmFrac: 0.72, boost: 0.85, wrongWay: false });
-    const fx = Math.sin(state.heading);
-    const fz = Math.cos(state.heading);
-    scene.poseCamera(state.x - fx * 11, state.y + 3.6, state.z - fz * 11, state.x + fx * 16, state.y + 1.4, state.z + fz * 16, 60);
-  } else if (name === 'braking') {
-    loadTrack('crimson-pass');
-    effects = new VisualEffects(scene.scene);
-    const corner = findSignificantCorners(spline)[0];
-    const place = (specId, distOff, lateral, speed) => {
-      const f = spline.frameAtDistance(corner.dist + distOff);
-      const state = createVehicleState(getCarSpec(specId), f.x + (-f.tz) * lateral, f.z + f.tx * lateral, Math.atan2(f.tx, f.tz), f.y);
-      state.speed = speed;
-      state.trackDist = f.dist;
-      const visual = buildCarMesh(state.spec, {});
-      scene.addToScene(visual.group);
-      poseCarMesh(visual, state);
-      cars.push({ state, visual, driver: null, isPlayer: false, name: specId });
-      return { state, visual };
-    };
-    const ahead = place('aurelia-gt4', -84, -1.6, 30);
-    const player = place('vortex-f09', -118, 0.6, 41);
-    player.visual.setBraking(true);
-    place('kestrel-b86', -58, 2.4, 34);
-    void ahead;
-    const playerCar = cars[cars.length - 2];
-    hud.drawMinimap(cars.map((c) => ({ state: c.state, isPlayer: c === playerCar })), player.state);
-    hud.updateHud({ position: 3, totalCars: 6, lap: 2, totalLaps: 3, raceMs: 98400, gapMs: 1240, lastLapMs: 55210, speedKmh: 148, gear: 4, rpmFrac: 0.6, boost: 0.45, wrongWay: false });
-    const s = player.state;
-    const fx = Math.sin(s.heading);
-    const fz = Math.cos(s.heading);
-    scene.poseCamera(s.x - fx * 10.5, s.y + 3.8, s.z - fz * 10.5, s.x + fx * 18, s.y + 1.2, s.z + fz * 18, 64);
-  } else if (name === 'finish') {
-    loadTrack('azure-cliff');
-    effects = new VisualEffects(scene.scene);
-    const f = spline.frameAtDistance(7);
-    const state = createVehicleState(getCarSpec('aurelia-gt4'), f.x, f.z, Math.atan2(f.tx, f.tz), f.y);
-    state.speed = 44;
-    const visual = buildCarMesh(state.spec, {});
-    scene.addToScene(visual.group);
-    poseCarMesh(visual, state);
-    cars.push({ state, visual, driver: null, isPlayer: true, name: 'YOU' });
-    const results = [
-      { position: 1, name: 'YOU', isPlayer: true, totalMs: 186420, bestLapMs: 59880, finished: true },
-      { position: 2, name: 'V. KOVAC', isPlayer: false, totalMs: 187150, bestLapMs: 60120, finished: true },
-      { position: 3, name: 'M. OKAFOR', isPlayer: false, totalMs: 188930, bestLapMs: 60940, finished: true },
-      { position: 4, name: 'R. TANAKA', isPlayer: false, totalMs: 190260, bestLapMs: 61510, finished: true },
-      { position: 5, name: 'L. MOREAU', isPlayer: false, totalMs: 192480, bestLapMs: 62030, finished: true },
-      { position: 6, name: 'J. LINDQVIST', isPlayer: false, totalMs: 194710, bestLapMs: 63380, finished: true },
-    ];
-    hud.renderResults(results, results[0], 'You finished 1ST of 6. Best lap 00:59.88.');
-    hud.showScreen('results');
-    hud.showHud(false);
-    const fx = Math.sin(state.heading);
-    const fz = Math.cos(state.heading);
-    scene.poseCamera(state.x - fx * 13, state.y + 4.2, state.z - fz * 13, state.x + fx * 10, state.y + 1.5, state.z + fz * 10, 60);
-  } else {
-    // cover (default): drift on the run to the finish arch, Azure Cliff.
-    loadTrack('azure-cliff');
-    effects = new VisualEffects(scene.scene);
-    const dist = spline.length - 52;
-    const f = spline.frameAtDistance(dist);
-    const heading = Math.atan2(f.tx, f.tz);
-    const playerState = createVehicleState(getCarSpec('aurelia-gt4'), f.x + (-f.tz) * -1.2, f.z + f.tx * -1.2, heading + 0.32, f.y);
-    playerState.speed = 60.5;
-    playerState.drifting = true;
-    playerState.lateralSpeed = 5.2;
-    playerState.driftAngle = 0.3;
-    playerState.boostCharge = 1;
-    playerState.trackDist = dist;
-    const playerVisual = buildCarMesh(playerState.spec, {});
-    scene.addToScene(playerVisual.group);
-    poseCarMesh(playerVisual, playerState);
-    cars.push({ state: playerState, visual: playerVisual, driver: null, isPlayer: true, name: 'YOU' });
-    const rivalFrame = spline.frameAtDistance(dist + 17);
-    const rivalState = createVehicleState(getCarSpec('vortex-f09'), rivalFrame.x + (-rivalFrame.tz) * 2.4, rivalFrame.z + rivalFrame.tx * 2.4, Math.atan2(rivalFrame.tx, rivalFrame.tz), rivalFrame.y);
-    rivalState.speed = 59;
-    const rivalVisual = buildCarMesh(rivalState.spec, {});
-    scene.addToScene(rivalVisual.group);
-    poseCarMesh(rivalVisual, rivalState);
-    cars.push({ state: rivalState, visual: rivalVisual, driver: null, isPlayer: false, name: 'V. KOVAC' });
-    // Lay a real skid trail: walk the car forward through its slide so the
-    // marks and smoke accumulate behind it, then pose it at the end point.
-    const startX = playerState.x;
-    const startZ = playerState.z;
-    playerState.x -= Math.sin(heading) * 7;
-    playerState.z -= Math.cos(heading) * 7;
-    for (let i = 0; i < 16; i++) {
-      playerState.x += Math.sin(heading) * 0.44;
-      playerState.z += Math.cos(heading) * 0.44;
-      effects.emitForCar(playerState, 0.05);
-      effects.update(0.05);
-    }
-    playerState.x = startX;
-    playerState.z = startZ;
-    poseCarMesh(playerVisual, playerState);
-    hud.prepareMinimap(spline);
-    hud.updateHud({ position: 2, totalCars: 6, lap: 2, totalLaps: 3, raceMs: 121340, gapMs: 480, lastLapMs: 60110, speedKmh: 218, gear: 5, rpmFrac: 0.82, boost: 1, wrongWay: false });
-    hud.drawMinimap(cars.map((c) => ({ state: c.state, isPlayer: c.isPlayer })), playerState);
-    const fx = Math.sin(heading);
-    const fz = Math.cos(heading);
-    scene.poseCamera(
-      playerState.x - fx * 11.5 - fz * 2.5, playerState.y + 4.0, playerState.z - fz * 11.5 + fx * 2.5,
-      playerState.x + fx * 20, playerState.y + 1.6, playerState.z + fz * 20, 66,
-    );
+let lastStamp = performance.now();
+function loop(now) {
+  requestAnimationFrame(loop);
+  let dt = Math.min(0.05, (now - lastStamp) / 1000);
+  lastStamp = now;
+  if (staging) {
+    staging(dt);
+    race.scene.render();
+    return;
   }
-  appPhase = 'shot';
-  scene.render();
+  if (!race || appState !== 'race' || paused) {
+    if (race && (appState === 'race' || appState === 'results')) race.scene.render();
+    return;
+  }
+  const { director, spline, playerState } = race;
+  director.update(dt);
+
+  // Start lights: cars are held on the grid until green.
+  if (director.phase === 'lights') {
+    const rpmRatio = (playerState.rpm - playerState.spec.idleRpm)
+      / (playerState.spec.maxRpm - playerState.spec.idleRpm);
+    const input = playerInput();
+    playerState.rpm += ((playerState.spec.idleRpm + input.throttle * 4200) - playerState.rpm) * Math.min(1, dt * 6);
+    const ev = director.updateLights(dt, input.throttle > 0.1 ? rpmRatio : null);
+    hud.setLights(director.lightsLit, false);
+    setGantryLights(race.gantry, director.lightsLit, false);
+    if (ev && ev.type === 'light') audio.beep(false);
+    if (ev && ev.type === 'green') {
+      audio.beep(true);
+      hud.setLights(5, true);
+      setGantryLights(race.gantry, 5, true);
+      setTimeout(() => hud.hideLights(), 900);
+      if (ev.perfectStart) {
+        playerState.boosting = 0.9;
+        playerState.velForward = 6;
+        hud.banner('PERFECT START!');
+      } else {
+        hud.banner('GO!');
+      }
+    }
+    poseCarMesh(race.playerMesh, playerState);
+    race.rivals.forEach((rival, i) => poseCarMesh(race.rivalMeshes[i], rival.state));
+    race.scene.updateCamera(playerState, dt);
+    race.scene.render();
+    hud.update({ director, playerState, gapSeconds: 0 });
+    return;
+  }
+
+  // Racing.
+  const input = playerInput();
+  stepVehicle(playerState, input, dt, spline);
+  detectSlipstream(playerState, race.rivals.map((r) => r.state));
+  const playerEntry = director.entry('player');
+  for (const rival of race.rivals) {
+    const rivalEntry = director.entry(rival.profile.name);
+    updateRival(rival, dt, spline, [playerState, ...race.rivals.map((r) => r.state)],
+      playerEntry.raceDist, rivalEntry.raceDist);
+    detectSlipstream(rival.state, [playerState, ...race.rivals.map((r) => r.state)]);
+  }
+  const allStates = [playerState, ...race.rivals.map((r) => r.state)];
+  for (let i = 0; i < allStates.length; i += 1) {
+    for (let j = i + 1; j < allStates.length; j += 1) {
+      if (resolveCarCollision(allStates[i], allStates[j])) audio.scrape();
+    }
+  }
+
+  // Wrong-way: heading opposed to the spline tangent at speed.
+  const frame = spline.frameAtDistance(playerState.dist);
+  const dot = Math.sin(playerState.heading) * frame.tangent.x
+    + Math.cos(playerState.heading) * frame.tangent.z;
+  playerState.wrongWay = dot < -0.25 && Math.abs(playerState.velForward) > 3;
+
+  // Recovery assist for the player.
+  if (playerState.stuckTime > 4) {
+    resetCarToTrack(playerState, spline);
+    document.getElementById('resetBanner').hidden = false;
+    race.resetBannerTimer = 1.6;
+  }
+  for (const rival of race.rivals) {
+    if (rival.state.stuckTime > 2.5) resetCarToTrack(rival.state, spline);
+  }
+  if (race.resetBannerTimer > 0) {
+    race.resetBannerTimer -= dt;
+    if (race.resetBannerTimer <= 0) document.getElementById('resetBanner').hidden = true;
+  }
+
+  // Lap bookkeeping and events.
+  const nowMs = director.clockMs;
+  const playerEvent = director.updateCar('player', playerState.dist, nowMs);
+  if (playerEvent && playerEvent.type === 'lap') {
+    audio.lapChime();
+    hud.banner(playerEvent.finalLap ? 'FINAL LAP' : `LAP ${playerEvent.lap}`, 1.8);
+  }
+  if (playerEvent && playerEvent.type === 'finish') {
+    if (race.mode === 'timetrial') {
+      const total = director.entry('player').totalMs;
+      if (ghostRecorder.stopAndSave(total)) hud.banner('NEW GHOST SAVED!', 2.6);
+    }
+  }
+  for (const rival of race.rivals) {
+    director.updateCar(rival.profile.name, rival.state.dist, nowMs);
+  }
+  if (race.mode === 'timetrial') ghostRecorder.sample(dt, playerState);
+
+  // Ghost playback.
+  if (race.ghost && race.ghostMesh) {
+    const pose = race.ghost.poseAt(director.clockMs, spline);
+    if (pose) {
+      race.ghostMesh.position.set(pose.x, pose.y + 0.02, pose.z);
+      race.ghostMesh.rotation.y = pose.heading;
+      race.ghostMesh.visible = true;
+    } else {
+      race.ghostMesh.visible = false;
+    }
+  }
+
+  // Effects, audio, camera, HUD.
+  race.effects.emitForCar('player', playerState);
+  race.rivals.forEach((rival, i) => race.effects.emitForCar(`rival${i}`, rival.state));
+  race.effects.update(dt);
+  if (playerState.slipstream) race.streaks.showFor(playerState);
+  else race.streaks.hide();
+  const rpmRatio = (playerState.rpm - playerState.spec.idleRpm)
+    / (playerState.spec.maxRpm - playerState.spec.idleRpm);
+  audio.setEngine(rpmRatio, input.throttle, Math.abs(playerState.velForward) / playerState.spec.topSpeed);
+  const sliding = Math.abs(playerState.velLateral) > 2.4 || playerState.drifting ? 1 : 0;
+  audio.setSkid(sliding * Math.min(1, Math.abs(playerState.velForward) / 20));
+  if (input.boost && playerState.boosting > 0.9) audio.boostWhoosh();
+
+  poseCarMesh(race.playerMesh, playerState);
+  race.rivals.forEach((rival, i) => poseCarMesh(race.rivalMeshes[i], rival.state));
+  const finished = director.phase === 'finished';
+  race.scene.updateCamera(playerState, dt, finished);
+  race.scene.render();
+  hud.update({
+    director,
+    playerState,
+    gapSeconds: director.gapToLeaderSeconds(playerState.velForward),
+  });
+  hud.drawMinimap(spline, allStates, playerState);
+  hud.tickBanner(dt);
+
+  if (finished && !race.finishedShown) {
+    race.finishedShown = true;
+    setTimeout(showResults, 1400);
+  }
 }
 
-// ---------------------------------------------------------------- boot
-if (shotMode) {
-  stageShot(shotMode);
-} else {
-  showTitle();
+// ---------------------------------------------------------------------
+// Screenshot staging: deterministic real frames for the entry stills.
+// ---------------------------------------------------------------------
+
+function stageCommon(trackId, carId, mode = 'race') {
+  selection.trackId = trackId;
+  selection.carId = carId;
+  startRace(mode);
+  race.director.phase = 'racing';
+  race.director.greenAt = 0;
+  hud.hideLights();
 }
-requestAnimationFrame(frame);
+
+function placeCar(state, spline, dist, lateral, speed) {
+  const frame = spline.frameAtDistance(dist);
+  state.x = frame.pos.x + frame.left.x * lateral;
+  state.z = frame.pos.z + frame.left.z * lateral;
+  state.y = frame.pos.y;
+  state.heading = Math.atan2(frame.tangent.x, frame.tangent.z);
+  state.dist = dist;
+  state.lateral = lateral;
+  state.velForward = speed;
+}
+
+function forceEntry(id, lap, raceDist) {
+  const e = race.director.entry(id);
+  e.crossedStart = true;
+  e.passedHalf = true;
+  e.lap = lap;
+  e.lapStartMs = 0;
+  e.raceDist = raceDist;
+  return e;
+}
+
+function snapCameraBehind(state, back = 9.6, up = 3.6) {
+  const sinH = Math.sin(state.heading);
+  const cosH = Math.cos(state.heading);
+  race.scene.cameraPos.set(
+    state.x - sinH * back,
+    state.y + up,
+    state.z - cosH * back,
+  );
+}
+
+function stageCover() {
+  stageCommon('azure-cliff', 'aurelia-gt4');
+  const { spline, playerState, director } = race;
+  director.clockMs = 51230;
+  race.scene.cameraMode = 1;
+  // The slowest corner on the lap is the hairpin; drift through it.
+  const corner = spline.findSignificantCorners()
+    .reduce((a, b) => (b.targetSpeed < a.targetSpeed ? b : a));
+  const entryDist = (corner ? corner.distance : spline.length * 0.3) - 16;
+  placeCar(playerState, spline, entryDist, 1.2, 21);
+  snapCameraBehind(playerState, 6.4, 2.3);
+  forceEntry('player', 2, spline.length + entryDist);
+  const playerEntry = director.entry('player');
+  playerEntry.lastLapMs = 53980;
+  playerEntry.bestLapMs = 53980;
+  race.rivals.forEach((rival, i) => {
+    const back = [14, 30, 55, 80, 110][i];
+    placeCar(rival.state, spline, entryDist - back, i % 2 === 0 ? -2.4 : 2.2, 23 - i);
+    forceEntry(rival.profile.name, 2, spline.length + entryDist - back + (i === 0 ? 18 : 0));
+  });
+  let t = 0;
+  staging = (dt) => {
+    t += dt;
+    if (t < 1.5) {
+      stepVehicle(playerState, { throttle: 0.75, brake: 0, steer: 0.85, drift: true, boost: false }, dt, spline);
+      race.rivals.forEach((rival) => {
+        stepVehicle(rival.state, { throttle: 0.8, brake: 0, steer: 0.3, drift: false, boost: false }, dt, spline);
+      });
+      race.effects.emitForCar('player', playerState);
+      race.effects.update(dt);
+    }
+    poseCarMesh(race.playerMesh, playerState);
+    race.rivals.forEach((rival, i) => poseCarMesh(race.rivalMeshes[i], rival.state));
+    race.scene.updateCamera(playerState, dt);
+    hud.update({ director, playerState, gapSeconds: 1.24 });
+    hud.drawMinimap(spline, [playerState, ...race.rivals.map((r) => r.state)], playerState);
+  };
+}
+
+function stageGrid() {
+  stageCommon('azure-cliff', 'aurelia-gt4');
+  const { spline, playerState, director } = race;
+  director.clockMs = 0;
+  snapCameraBehind(playerState);
+  hud.setLights(5, true);
+  setGantryLights(race.gantry, 5, true);
+  hud.banner('PERFECT START!');
+  playerState.boosting = 0.8;
+  staging = (dt) => {
+    race.effects.emitForCar('player', playerState);
+    race.effects.update(dt);
+    poseCarMesh(race.playerMesh, playerState);
+    race.rivals.forEach((rival, i) => poseCarMesh(race.rivalMeshes[i], rival.state));
+    race.scene.updateCamera(playerState, dt);
+    hud.update({ director, playerState, gapSeconds: 0 });
+    hud.drawMinimap(spline, [playerState, ...race.rivals.map((r) => r.state)], playerState);
+    void dt;
+  };
+}
+
+function stageBraking() {
+  stageCommon('crimson-pass', 'vortex-f09');
+  const { spline, playerState, director } = race;
+  director.clockMs = 98400;
+  const corners = spline.findSignificantCorners();
+  const corner = corners[1] || corners[0];
+  // Sit 28 m before the 100 board so it and the 50 board frame the shot.
+  const brakeDist = (corner ? corner.distance : spline.length * 0.4) - 128;
+  placeCar(playerState, spline, brakeDist, -1.4, 33);
+  playerState.lastInput = { throttle: 0, brake: 1, steer: 0.1 };
+  snapCameraBehind(playerState);
+  forceEntry('player', 2, spline.length + brakeDist);
+  const playerEntry = director.entry('player');
+  playerEntry.lastLapMs = 57410;
+  playerEntry.bestLapMs = 57410;
+  const offsets = [[26, 1.6], [-30, -1.8], [52, -0.6], [-64, 2.2], [88, 0.4]];
+  race.rivals.forEach((rival, i) => {
+    const [ahead, lat] = offsets[i];
+    placeCar(rival.state, spline, brakeDist + ahead, lat, 31);
+    rival.state.lastInput = { throttle: 0, brake: 1, steer: 0 };
+    forceEntry(rival.profile.name, 2, spline.length + brakeDist + ahead);
+  });
+  staging = (dt) => {
+    poseCarMesh(race.playerMesh, playerState);
+    race.rivals.forEach((rival, i) => poseCarMesh(race.rivalMeshes[i], rival.state));
+    race.scene.updateCamera(playerState, dt);
+    hud.update({ director, playerState, gapSeconds: 0.62 });
+    hud.drawMinimap(spline, [playerState, ...race.rivals.map((r) => r.state)], playerState);
+    void dt;
+  };
+}
+
+function stageFinish() {
+  stageCommon('azure-cliff', 'aurelia-gt4');
+  const { spline, playerState, director } = race;
+  placeCar(playerState, spline, 6, 0.4, 18);
+  const totals = [168420, 169870, 171230, 172980, 174150, 176540];
+  const bests = [53980, 54520, 55110, 55680, 56040, 56930];
+  const ids = ['player', ...race.rivals.map((r) => r.profile.name)];
+  ids.forEach((id, i) => {
+    const e = forceEntry(id, 3, spline.length * 3);
+    e.finished = true;
+    e.totalMs = totals[i];
+    e.bestLapMs = bests[i];
+  });
+  director.finishOrder = ids.slice();
+  director.phase = 'finished';
+  hud.showHud(false);
+  showResults();
+  staging = (dt) => {
+    race.scene.updateCamera(playerState, dt, true);
+    void dt;
+  };
+}
+
+const STAGERS = {
+  cover: stageCover,
+  grid: stageGrid,
+  braking: stageBraking,
+  finish: stageFinish,
+};
+
+// ---------------------------------------------------------------------
+
+document.getElementById('btnToGarage').addEventListener('click', () => {
+  audio.start();
+  showGarageRefresh();
+});
+document.getElementById('btnResume').addEventListener('click', togglePause);
+document.getElementById('btnQuit').addEventListener('click', () => {
+  paused = false;
+  hud.showHud(false);
+  showGarageRefresh();
+});
+addEventListener('resize', () => {
+  if (race) race.scene.resize(stage);
+});
+
+hud.showScreen('screenTitle');
+const shot = new URLSearchParams(location.search).get('shot');
+if (shot && STAGERS[shot]) {
+  hud.showScreen(null);
+  STAGERS[shot]();
+}
+requestAnimationFrame(loop);

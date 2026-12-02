@@ -1,199 +1,194 @@
 // SOLSTICE GP — race direction.
-// Owns the race clock, lap counting with an anti-shortcut checkpoint, the
-// start-light sequence with launch evaluation, live positions and the final
-// classification. Rendering and physics report in; this file decides what
-// counts.
-
-export const RACE_PHASES = ['grid', 'lights', 'racing', 'finished'];
+// Owns the start-light sequence, launch evaluation, lap counting with a
+// half-way checkpoint (so a car cannot farm laps by rocking over the
+// line), live standings and the final results table.
 
 export function formatRaceTime(ms) {
   if (ms == null || !Number.isFinite(ms)) return '--:--.--';
   const total = Math.max(0, ms);
   const minutes = Math.floor(total / 60000);
   const seconds = Math.floor((total % 60000) / 1000);
-  const centis = Math.floor((total % 1000) / 10);
-  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(centis).padStart(2, '0')}`;
+  const hundredths = Math.floor((total % 1000) / 10);
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`;
 }
 
-export function formatGap(ms) {
-  if (ms == null || !Number.isFinite(ms)) return '';
-  const sign = ms < 0 ? '-' : '+';
-  return `${sign}${(Math.abs(ms) / 1000).toFixed(2)}s`;
+export function formatGap(seconds) {
+  if (seconds == null || !Number.isFinite(seconds)) return '';
+  const sign = seconds > 0 ? '+' : '';
+  return `${sign}${seconds.toFixed(2)}s`;
 }
+
+// A launch is "perfect" when the driver held the revs inside the green
+// band (55–78% of the rev range) for most of the light sequence and
+// released the throttle brake cleanly on green.
+export function evaluateLaunchStart(revSamples) {
+  if (!revSamples.length) return false;
+  const inBand = revSamples.filter((r) => r > 0.55 && r < 0.78).length;
+  return inBand / revSamples.length >= 0.6;
+}
+
+const LIGHT_INTERVAL = 0.62;
 
 export class RaceDirector {
-  constructor(spline, totalLaps) {
-    this.spline = spline;
+  constructor({ mode, totalLaps, spline }) {
+    this.mode = mode; // 'race' | 'timetrial'
     this.totalLaps = totalLaps;
-    this.phase = 'grid';
-    this.entries = new Map(); // state -> entry record
-    this.raceTimeMs = 0;
+    this.spline = spline;
+    this.phase = 'lights'; // lights -> racing -> finished
     this.lightsLit = 0;
-    this.lightsTimer = 0;
-    this.holdMs = 0;
-    this.goTimeMs = 0;
-    this.launch = null; // {perfect, reactionMs}
+    this.lightTimer = 0;
+    this.holdTime = 0.35 + Math.random() * 0.7;
+    this.greenAt = null;
+    this.clockMs = 0;
+    this.entries = new Map();
+    this.finishOrder = [];
+    this.playerRevSamples = [];
+    this.perfectStart = false;
+    this.finalLapAnnounced = false;
   }
 
-  register(state, name, isPlayer) {
-    this.entries.set(state, {
-      state,
-      name,
+  register(id, isPlayer) {
+    // The grid parks behind the finish line, so the first crossing of
+    // the line starts lap 1's clock instead of completing a lap.
+    this.entries.set(id, {
+      id,
       isPlayer,
-      lap: 1,
-      lapStartMs: 0,
+      crossedStart: false,
+      passedHalf: false,
+      lap: 0,
+      lapStartMs: null,
       lastLapMs: null,
       bestLapMs: null,
+      lapTimes: [],
       totalMs: null,
       finished: false,
-      passedHalf: false,
-      prevDist: state.trackDist,
-      raceDist: 0, // unwrapped distance for position ranking
-      lapDeltaMs: null,
-      // The grid sits behind the finish line, so the first line crossing
-      // starts lap 1's clock rather than completing a lap. lineOffset is
-      // the forward distance from this car's grid slot to the line, and
-      // nextBoundary walks forward one lap at a time from there.
-      lineOffset: ((this.spline.length - state.trackDist) % this.spline.length + this.spline.length) % this.spline.length,
-      crossedStart: false,
-      nextBoundary: 0,
+      dist: 0,
+      raceDist: 0,
     });
-    const entry = this.entries.get(state);
-    entry.nextBoundary = entry.lineOffset;
   }
 
-  entryOf(state) {
-    return this.entries.get(state);
+  entry(id) {
+    return this.entries.get(id);
   }
 
-  // Grid slots behind the finish line: two columns, player last on the
-  // grid so every race starts with overtaking to do.
-  gridSlot(index) {
-    const back = 14 + Math.floor(index / 2) * 9;
-    const lateral = index % 2 === 0 ? -2.6 : 2.6;
-    const frame = this.spline.frameAtDistance(-back);
-    return {
-      x: frame.x + (-frame.tz) * lateral,
-      z: frame.z + frame.tx * lateral,
-      y: frame.y,
-      heading: Math.atan2(frame.tx, frame.tz),
-      dist: ((frame.dist % this.spline.length) + this.spline.length) % this.spline.length,
-    };
-  }
-
-  beginLights(nowMs) {
-    this.phase = 'lights';
-    this.lightsLit = 0;
-    this.lightsTimer = 0;
-    this.holdMs = 650 + Math.random() * 900;
-    this.raceTimeMs = 0;
-    this.startClockMs = nowMs;
-  }
-
-  // Advance the light sequence. Returns an event string when something
-  // changed ('lamp', 'go') so the caller can beep and flash the HUD.
-  updateLights(dtMs, playerThrottle) {
-    if (this.phase !== 'lights') return null;
-    this.lightsTimer += dtMs;
-    if (this.lightsLit < 5 && this.lightsTimer > (this.lightsLit + 1) * 520) {
-      this.lightsLit += 1;
-      if (this.lightsLit === 5) this.lightsTimer = 0;
-      return 'lamp';
+  // Feed one car's spline progress each frame; handles lap boundaries.
+  updateCar(id, splineDistance, nowMs) {
+    const e = this.entries.get(id);
+    if (!e || e.finished) return null;
+    const L = this.spline.length;
+    const wrapped = this.spline.wrapDistance(splineDistance);
+    e.dist = wrapped;
+    // Before the first line crossing the car is still behind the line,
+    // so its race distance is negative; afterwards lap 1 counts from 0.
+    e.raceDist = e.crossedStart ? (e.lap - 1) * L + wrapped : wrapped - L;
+    if (wrapped > L * 0.45 && wrapped < L * 0.6) e.passedHalf = true;
+    let event = null;
+    if (!e.crossedStart) {
+      // Still approaching the line from the grid slot behind it.
+      if (wrapped < L * 0.25) {
+        e.crossedStart = true;
+        e.lap = 1;
+        e.lapStartMs = nowMs;
+        event = { type: 'lapStart', lap: 1 };
+      }
+      return event;
     }
-    if (this.lightsLit === 5 && this.lightsTimer > this.holdMs) {
+    if (e.passedHalf && wrapped < L * 0.2) {
+      // Crossed the line with the checkpoint armed: a lap is complete.
+      const lapMs = nowMs - e.lapStartMs;
+      e.lastLapMs = lapMs;
+      e.lapTimes.push(lapMs);
+      if (e.bestLapMs == null || lapMs < e.bestLapMs) e.bestLapMs = lapMs;
+      e.passedHalf = false;
+      if (e.lap >= this.totalLaps) {
+        e.finished = true;
+        e.totalMs = nowMs - this.greenAt;
+        this.finishOrder.push(id);
+        event = { type: 'finish', lapMs };
+        if (this.mode === 'timetrial' || this.entries.get(id).isPlayer) {
+          this.phase = 'finished';
+        }
+      } else {
+        e.lap += 1;
+        e.lapStartMs = nowMs;
+        event = { type: 'lap', lap: e.lap, lapMs };
+        if (e.lap === this.totalLaps && e.isPlayer) {
+          this.finalLapAnnounced = true;
+          event.finalLap = true;
+        }
+      }
+    }
+    return event;
+  }
+
+  // Advance the start sequence. Returns light events for audio/HUD.
+  updateLights(dt, playerRevRatio) {
+    if (this.phase !== 'lights') return null;
+    this.lightTimer += dt;
+    if (this.lightsLit < 5) {
+      if (this.lightTimer >= LIGHT_INTERVAL) {
+        this.lightTimer = 0;
+        this.lightsLit += 1;
+        return { type: 'light', count: this.lightsLit };
+      }
+      if (this.lightsLit >= 2 && playerRevRatio != null) {
+        this.playerRevSamples.push(playerRevRatio);
+      }
+      return null;
+    }
+    if (this.lightTimer >= this.holdTime) {
       this.phase = 'racing';
-      this.goTimeMs = performance.now();
-      this.launch = evaluateLaunchStart(playerThrottle, this.holdMs);
-      return 'go';
+      this.greenAt = this.clockMs;
+      this.perfectStart = evaluateLaunchStart(this.playerRevSamples);
+      return { type: 'green', perfectStart: this.perfectStart };
     }
     return null;
   }
 
-  update(dtMs, nowMs) {
-    if (this.phase !== 'racing' && this.phase !== 'finished') return [];
-    this.raceTimeMs += dtMs;
-    const events = [];
-    const half = this.spline.length / 2;
-    for (const entry of this.entries.values()) {
-      const state = entry.state;
-      const delta = this.spline.progressDelta(state.trackDist, entry.prevDist);
-      entry.prevDist = state.trackDist;
-      if (!entry.finished) entry.raceDist += delta;
-      if (Math.abs(this.spline.progressDelta(state.trackDist, half)) < 60) entry.passedHalf = true;
-      // Lap counts only after the half-way checkpoint: no shortcut laps.
-      if (!entry.finished && entry.raceDist >= entry.nextBoundary) {
-        if (!entry.crossedStart) {
-          // First crossing of the line from the grid: lap 1 timing starts.
-          entry.crossedStart = true;
-          entry.lapStartMs = this.raceTimeMs;
-          entry.nextBoundary += this.spline.length;
-        } else if (entry.passedHalf) {
-          entry.passedHalf = false;
-          entry.nextBoundary += this.spline.length;
-          const lapMs = this.raceTimeMs - entry.lapStartMs;
-          entry.lastLapMs = lapMs;
-          entry.lapDeltaMs = entry.bestLapMs != null ? lapMs - entry.bestLapMs : null;
-          if (entry.bestLapMs == null || lapMs < entry.bestLapMs) entry.bestLapMs = lapMs;
-          entry.lapStartMs = this.raceTimeMs;
-          entry.lap += 1;
-          events.push({ type: 'lap', entry, lapMs });
-          if (entry.lap > this.totalLaps) {
-            entry.finished = true;
-            entry.totalMs = this.raceTimeMs;
-            events.push({ type: 'finish', entry });
-            if (entry.isPlayer) this.phase = 'finished';
-          }
-        }
-      }
+  update(dt) {
+    if (this.phase === 'racing' || this.phase === 'finished') {
+      this.clockMs += dt * 1000;
     }
-    return events;
   }
 
   standings() {
-    return [...this.entries.values()].sort((a, b) => {
+    const rows = [...this.entries.values()];
+    rows.sort((a, b) => {
       if (a.finished && b.finished) return a.totalMs - b.totalMs;
       if (a.finished) return -1;
       if (b.finished) return 1;
       return b.raceDist - a.raceDist;
     });
+    return rows;
   }
 
-  playerPosition(playerState) {
-    return this.standings().indexOf(this.entries.get(playerState)) + 1;
+  playerStanding() {
+    const rows = this.standings();
+    const idx = rows.findIndex((r) => r.isPlayer);
+    return { position: idx + 1, of: rows.length, rows };
   }
 
-  gapToLeaderMs(playerState) {
-    const standings = this.standings();
-    const leader = standings[0];
-    const player = this.entries.get(playerState);
-    if (!leader || leader === player) return null;
-    const distGap = leader.raceDist - player.raceDist;
-    const speed = Math.max(8, Math.abs(playerState.speed));
-    return (distGap / speed) * 1000;
+  gapToLeaderSeconds(playerSpeed) {
+    const rows = this.standings();
+    const leader = rows[0];
+    const player = rows.find((r) => r.isPlayer);
+    if (!leader || !player || leader === player) return 0;
+    const meters = leader.raceDist - player.raceDist;
+    return meters / Math.max(12, playerSpeed || 20);
   }
 
   results() {
-    return this.standings().map((entry, i) => ({
+    return this.standings().map((e, i) => ({
       position: i + 1,
-      name: entry.name,
-      isPlayer: entry.isPlayer,
-      totalMs: entry.totalMs,
-      bestLapMs: entry.bestLapMs,
-      finished: entry.finished,
+      id: e.id,
+      isPlayer: e.isPlayer,
+      totalMs: e.totalMs,
+      bestLapMs: e.bestLapMs,
+      finished: e.finished,
     }));
   }
-}
 
-// A perfect start: throttle held inside the green zone (55-85%) through the
-// hold, released cleanly at lights-out. Jump the start and the boost is
-// replaced by a bogged-down launch.
-export function evaluateLaunchStart(throttleAtGo, holdMs) {
-  if (throttleAtGo >= 0.55 && throttleAtGo <= 0.88) {
-    return { perfect: true, bogged: false, message: 'PERFECT START!' };
+  allFinished() {
+    return [...this.entries.values()].every((e) => e.finished);
   }
-  if (throttleAtGo > 0.95) {
-    return { perfect: false, bogged: true, message: 'BOGGED DOWN' };
-  }
-  void holdMs;
-  return { perfect: false, bogged: false, message: '' };
 }

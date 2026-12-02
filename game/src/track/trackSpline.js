@@ -1,188 +1,246 @@
-// SOLSTICE GP — circuit spline.
-// A closed Catmull-Rom loop through the track's control points, sampled
-// densely once at load. Everything else (physics surface checks, AI target
-// speeds, mesh building, minimap) reads these samples, so the road the
-// player sees is exactly the road the physics drives on.
+// SOLSTICE GP — closed-loop track spline.
+// Builds a Catmull-Rom loop through the track's control points, samples
+// it densely, and precomputes everything the game needs per metre of
+// track: position, tangent, curvature, and a braking-feasible target
+// speed profile (so AI drivers and the racing line agree on corners).
 
-export const SAMPLES_PER_SEGMENT = 36;
+const SAMPLES_PER_SEGMENT = 36;
 
 function catmullRom(p0, p1, p2, p3, t) {
   const t2 = t * t;
   const t3 = t2 * t;
-  return 0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3);
+  return {
+    x: 0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+    y: 0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3),
+    z: 0.5 * ((2 * p1.z) + (-p0.z + p2.z) * t + (2 * p0.z - 5 * p1.z + 4 * p2.z - p3.z) * t2 + (-p0.z + 3 * p1.z - 3 * p2.z + p3.z) * t3),
+  };
 }
 
 export class TrackSpline {
-  constructor(spec) {
-    this.spec = spec;
-    this.samples = buildSamples(spec);
-    this.length = this.samples[this.samples.length - 1].dist;
-    computeCurvatureAndTargetSpeeds(this.samples, this.length);
+  constructor(trackSpec) {
+    this.spec = trackSpec;
+    const control = trackSpec.points.map(([x, z], i) => ({
+      x, y: trackSpec.heights[i] || 0, z,
+    }));
+    const n = control.length;
+    this.samples = [];
+    for (let i = 0; i < n; i += 1) {
+      const p0 = control[(i - 1 + n) % n];
+      const p1 = control[i];
+      const p2 = control[(i + 1) % n];
+      const p3 = control[(i + 2) % n];
+      for (let j = 0; j < SAMPLES_PER_SEGMENT; j += 1) {
+        this.samples.push(catmullRom(p0, p1, p2, p3, j / SAMPLES_PER_SEGMENT));
+      }
+    }
+    this.buildArcTable();
+    this.buildFrames();
+    this.buildTargetSpeeds();
   }
 
-  // Frame at arc-length distance s (wraps around the loop).
-  frameAtDistance(s) {
-    const n = this.samples.length;
-    let d = s % this.length;
-    if (d < 0) d += this.length;
+  buildArcTable() {
+    const m = this.samples.length;
+    this.cumulative = new Float64Array(m + 1);
+    for (let i = 0; i < m; i += 1) {
+      const a = this.samples[i];
+      const b = this.samples[(i + 1) % m];
+      const dx = b.x - a.x;
+      const dy = b.y - a.y;
+      const dz = b.z - a.z;
+      this.cumulative[i + 1] = this.cumulative[i] + Math.sqrt(dx * dx + dy * dy + dz * dz);
+    }
+    this.length = this.cumulative[m];
+    this.sampleSpacing = this.length / m;
+  }
+
+  buildFrames() {
+    const m = this.samples.length;
+    this.tangents = new Float32Array(m * 3);
+    this.curvature = new Float32Array(m);
+    for (let i = 0; i < m; i += 1) {
+      const prev = this.samples[(i - 1 + m) % m];
+      const next = this.samples[(i + 1) % m];
+      let tx = next.x - prev.x;
+      let ty = next.y - prev.y;
+      let tz = next.z - prev.z;
+      const len = Math.sqrt(tx * tx + ty * ty + tz * tz) || 1;
+      tx /= len; ty /= len; tz /= len;
+      this.tangents[i * 3] = tx;
+      this.tangents[i * 3 + 1] = ty;
+      this.tangents[i * 3 + 2] = tz;
+    }
+    // Curvature from the angle between successive tangents.
+    for (let i = 0; i < m; i += 1) {
+      const j = (i + 1) % m;
+      const dot = Math.min(1, Math.max(-1,
+        this.tangents[i * 3] * this.tangents[j * 3]
+        + this.tangents[i * 3 + 1] * this.tangents[j * 3 + 1]
+        + this.tangents[i * 3 + 2] * this.tangents[j * 3 + 2]));
+      const angle = Math.acos(dot);
+      this.curvature[i] = angle / this.sampleSpacing;
+    }
+    // Smooth curvature so single-sample noise cannot spike target speed.
+    const smoothed = new Float32Array(m);
+    for (let i = 0; i < m; i += 1) {
+      let sum = 0;
+      for (let k = -3; k <= 3; k += 1) sum += this.curvature[(i + k + m) % m];
+      smoothed[i] = sum / 7;
+    }
+    this.curvature = smoothed;
+  }
+
+  buildTargetSpeeds() {
+    const m = this.samples.length;
+    const lateralLimit = 11.5; // m/s^2 of lateral grip the profile assumes
+    const brakeDecel = 9.5;
+    const accel = 6.5;
+    this.targetSpeed = new Float32Array(m);
+    for (let i = 0; i < m; i += 1) {
+      const k = this.curvature[i];
+      this.targetSpeed[i] = k < 0.0005 ? 90 : Math.sqrt(lateralLimit / k);
+    }
+    // Backward pass: never enter a slow sample faster than braking allows.
+    for (let pass = 0; pass < 2; pass += 1) {
+      for (let i = m - 1; i >= 0; i -= 1) {
+        const j = (i + 1) % m;
+        const reachable = Math.sqrt(this.targetSpeed[j] ** 2 + 2 * brakeDecel * this.sampleSpacing);
+        if (this.targetSpeed[i] > reachable) this.targetSpeed[i] = reachable;
+      }
+      // Forward pass: never promise more than acceleration can deliver.
+      for (let i = 0; i < m; i += 1) {
+        const j = (i + 1) % m;
+        const reachable = Math.sqrt(this.targetSpeed[i] ** 2 + 2 * accel * this.sampleSpacing);
+        if (this.targetSpeed[j] > reachable) this.targetSpeed[j] = reachable;
+      }
+    }
+  }
+
+  wrapDistance(d) {
+    const L = this.length;
+    return ((d % L) + L) % L;
+  }
+
+  indexAtDistance(d) {
+    const wrapped = this.wrapDistance(d);
     let lo = 0;
-    let hi = n - 1;
+    let hi = this.samples.length;
     while (lo < hi) {
       const mid = (lo + hi) >> 1;
-      if (this.samples[mid].dist <= d) lo = mid + 1; else hi = mid;
+      if (this.cumulative[mid + 1] < wrapped) lo = mid + 1;
+      else hi = mid;
     }
-    const i1 = lo % n;
-    const i0 = (i1 - 1 + n) % n;
-    const a = this.samples[i0];
-    const b = this.samples[i1];
-    const segLen = Math.max(0.001, (b.dist - a.dist + this.length) % this.length);
-    const f = segLen > 0 ? ((d - a.dist + this.length) % this.length) / segLen : 0;
+    return lo % this.samples.length;
+  }
+
+  // Full frame at an arc distance: centre point, unit tangent, the
+  // horizontal left vector, signed curvature and target speed.
+  frameAtDistance(d) {
+    const i = this.indexAtDistance(d);
+    const p = this.samples[i];
+    const tx = this.tangents[i * 3];
+    const ty = this.tangents[i * 3 + 1];
+    const tz = this.tangents[i * 3 + 2];
+    // Left = up x tangent, kept horizontal for road building.
+    let lx = -tz;
+    let lz = tx;
+    const llen = Math.sqrt(lx * lx + lz * lz) || 1;
+    lx /= llen; lz /= llen;
     return {
-      x: a.x + (b.x - a.x) * f,
-      y: a.y + (b.y - a.y) * f,
-      z: a.z + (b.z - a.z) * f,
-      tx: a.tx + (b.tx - a.tx) * f,
-      tz: a.tz + (b.tz - a.tz) * f,
-      curvature: a.curvature + (b.curvature - a.curvature) * f,
-      targetSpeed: a.targetSpeed + (b.targetSpeed - a.targetSpeed) * f,
-      dist: d,
+      index: i,
+      pos: { x: p.x, y: p.y, z: p.z },
+      tangent: { x: tx, y: ty, z: tz },
+      left: { x: lx, y: 0, z: lz },
+      curvature: this.curvature[i],
+      targetSpeed: this.targetSpeed[i],
     };
   }
 
-  frameAtU(u) {
-    return this.frameAtDistance(u * this.length);
+  targetSpeedAt(d) {
+    return this.targetSpeed[this.indexAtDistance(d)];
   }
 
-  // Nearest sample to a world position. Pass the caller's last index as a
-  // hint: the search then walks a window around it (cars move continuously,
-  // so the nearest point is always a few samples ahead of the last one).
-  nearest(x, z, hintIndex = -1) {
-    const n = this.samples.length;
-    let best = -1;
+  // Windowed nearest-point search around a hint distance. Cars move
+  // continuously, so the closest sample is always near the last one;
+  // searching a window keeps this O(1) per car per frame. Where the
+  // windowed answer is implausibly far (switchbacks fold the track
+  // back on itself), fall back to a coarse global scan and refine.
+  nearest(x, z, hintDistance, windowMeters = 60) {
+    const m = this.samples.length;
+    const centre = this.indexAtDistance(hintDistance);
+    const span = Math.max(4, Math.round(windowMeters / this.sampleSpacing));
+    let bestIndex = centre;
     let bestSq = Infinity;
-    const consider = (i) => {
-      const s = this.samples[i];
-      const dx = x - s.x;
-      const dz = z - s.z;
+    for (let k = -span; k <= span; k += 1) {
+      const i = (centre + k + m) % m;
+      const p = this.samples[i];
+      const dx = p.x - x;
+      const dz = p.z - z;
       const sq = dx * dx + dz * dz;
-      if (sq < bestSq) { bestSq = sq; best = i; }
+      if (sq < bestSq) {
+        bestSq = sq;
+        bestIndex = i;
+      }
+    }
+    if (bestSq > 24 * 24) {
+      for (let i = 0; i < m; i += 6) {
+        const p = this.samples[i];
+        const dx = p.x - x;
+        const dz = p.z - z;
+        const sq = dx * dx + dz * dz;
+        if (sq < bestSq) {
+          bestSq = sq;
+          bestIndex = i;
+        }
+      }
+      for (let k = -8; k <= 8; k += 1) {
+        const i = (bestIndex + k + m) % m;
+        const p = this.samples[i];
+        const dx = p.x - x;
+        const dz = p.z - z;
+        const sq = dx * dx + dz * dz;
+        if (sq < bestSq) {
+          bestSq = sq;
+          bestIndex = i;
+        }
+      }
+    }
+    const frame = this.frameAtDistance(this.cumulative[bestIndex]);
+    const relX = x - frame.pos.x;
+    const relZ = z - frame.pos.z;
+    const lateral = relX * frame.left.x + relZ * frame.left.z;
+    return {
+      distance: this.cumulative[bestIndex],
+      lateral,
+      frame,
     };
-    if (hintIndex >= 0) {
-      for (let k = -14; k <= 42; k++) consider(((hintIndex + k) % n + n) % n);
-      if (bestSq > 60 * 60) { best = -1; bestSq = Infinity; }
-    }
-    if (best < 0) for (let i = 0; i < n; i++) consider(i);
-    const s = this.samples[best];
-    const dx = x - s.x;
-    const dz = z - s.z;
-    // Left normal is (-tz, tx); lateral sign: positive = left of travel.
-    const lateral = dx * -s.tz + dz * s.tx;
-    return { index: best, dist: s.dist, lateral, frame: s, distanceSq: bestSq };
   }
 
-  // Signed progress difference a - b along the loop, in (-length/2, length/2].
-  progressDelta(aDist, bDist) {
-    let d = (aDist - bDist) % this.length;
-    if (d > this.length / 2) d -= this.length;
-    if (d < -this.length / 2) d += this.length;
-    return d;
-  }
-}
-
-function buildSamples(spec) {
-  const pts = spec.controlPoints;
-  const n = pts.length;
-  const raw = [];
-  for (let i = 0; i < n; i++) {
-    const p0 = pts[(i - 1 + n) % n];
-    const p1 = pts[i];
-    const p2 = pts[(i + 1) % n];
-    const p3 = pts[(i + 2) % n];
-    for (let j = 0; j < SAMPLES_PER_SEGMENT; j++) {
-      const t = j / SAMPLES_PER_SEGMENT;
-      raw.push({
-        x: catmullRom(p0[0], p1[0], p2[0], p3[0], t),
-        y: catmullRom(p0[1], p1[1], p2[1], p3[1], t),
-        z: catmullRom(p0[2], p1[2], p2[2], p3[2], t),
-      });
+  // Corners worth a braking board: local minima of target speed that
+  // follow a fast section. Returns [{distance, targetSpeed}].
+  findSignificantCorners(minSpeed = 34, minDrop = 7) {
+    const m = this.samples.length;
+    const corners = [];
+    const step = Math.max(1, Math.round(6 / this.sampleSpacing));
+    const lookBack = Math.round(150 / this.sampleSpacing);
+    for (let i = 0; i < m; i += step) {
+      const v = this.targetSpeed[i];
+      if (v > minSpeed) continue;
+      let isMin = true;
+      for (let k = -16; k <= 16; k += 1) {
+        if (this.targetSpeed[(i + k + m) % m] < v - 1.5) { isMin = false; break; }
+      }
+      if (!isMin) continue;
+      // The approach counts as fast if anything in the 150 m before
+      // the apex runs much quicker than the apex itself.
+      let approach = 0;
+      for (let k = 10; k < lookBack; k += 4) {
+        approach = Math.max(approach, this.targetSpeed[(i - k + m * 3) % m]);
+      }
+      if (approach - v < minDrop) continue;
+      const dist = this.cumulative[i];
+      if (corners.length && dist - corners[corners.length - 1].distance < 100) continue;
+      corners.push({ distance: dist, targetSpeed: v });
     }
+    return corners;
   }
-  const count = raw.length;
-  const samples = [];
-  let dist = 0;
-  for (let i = 0; i < count; i++) {
-    const cur = raw[i];
-    const next = raw[(i + 1) % count];
-    const prev = raw[(i - 1 + count) % count];
-    let tx = next.x - prev.x;
-    let tz = next.z - prev.z;
-    const len = Math.hypot(tx, tz) || 1;
-    tx /= len; tz /= len;
-    if (i > 0) dist += Math.hypot(cur.x - raw[i - 1].x, cur.z - raw[i - 1].z);
-    samples.push({ x: cur.x, y: cur.y, z: cur.z, tx, tz, dist, curvature: 0, targetSpeed: 70 });
-  }
-  return samples;
-}
-
-function computeCurvatureAndTargetSpeeds(samples, totalLength) {
-  const n = samples.length;
-  // Curvature from the heading change between neighbouring samples.
-  for (let i = 0; i < n; i++) {
-    const a = samples[(i - 1 + n) % n];
-    const b = samples[(i + 1) % n];
-    const cross = a.tx * b.tz - a.tz * b.tx;
-    const dot = a.tx * b.tx + a.tz * b.tz;
-    const angle = Math.atan2(cross, dot);
-    const span = Math.max(1, (b.dist - a.dist + totalLength) % totalLength);
-    samples[i].curvature = Math.abs(angle) / span;
-  }
-  // Smooth curvature over a short window so target speeds do not jitter.
-  const smoothed = samples.map((s) => s.curvature);
-  for (let i = 0; i < n; i++) {
-    let sum = 0;
-    let w = 0;
-    for (let k = -4; k <= 4; k++) {
-      const weight = 1 - Math.abs(k) / 6;
-      sum += samples[(i + k + n) % n].curvature * weight;
-      w += weight;
-    }
-    smoothed[i] = sum / w;
-  }
-  const LATERAL_ACCEL = 88; // m/s^2 the reference car can hold in a corner
-  for (let i = 0; i < n; i++) {
-    samples[i].curvature = smoothed[i];
-    const c = smoothed[i];
-    samples[i].targetSpeed = c < 0.0015 ? 70 : Math.min(70, Math.max(13, Math.sqrt(LATERAL_ACCEL / c)));
-  }
-  // Braking pass: walking backwards, no point may demand a speed the car
-  // cannot reach by braking from the point before it (24 m/s^2 decel).
-  for (let lap = 0; lap < 2; lap++) {
-    for (let i = n - 1; i >= 0; i--) {
-      const cur = samples[i];
-      const next = samples[(i + 1) % n];
-      const seg = Math.max(0.5, (next.dist - cur.dist + totalLength) % totalLength);
-      const reachable = Math.sqrt(next.targetSpeed * next.targetSpeed + 2 * 24 * seg);
-      if (cur.targetSpeed > reachable) cur.targetSpeed = reachable;
-    }
-  }
-}
-
-// Corners worth a braking board: local target-speed minima under 34 m/s,
-// at least 90 m apart, returned in track order with their entry distance.
-export function findSignificantCorners(spline) {
-  const samples = spline.samples;
-  const n = samples.length;
-  const corners = [];
-  let lastDist = -200;
-  for (let i = 0; i < n; i++) {
-    const s = samples[i];
-    if (s.targetSpeed > 34) continue;
-    const prev = samples[(i - 6 + n) % n];
-    const next = samples[(i + 6) % n];
-    if (s.targetSpeed <= prev.targetSpeed && s.targetSpeed <= next.targetSpeed && s.dist - lastDist > 90) {
-      corners.push({ dist: s.dist, targetSpeed: s.targetSpeed, index: i });
-      lastDist = s.dist;
-    }
-  }
-  return corners;
 }

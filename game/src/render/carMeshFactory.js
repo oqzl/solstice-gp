@@ -1,167 +1,180 @@
-// SOLSTICE GP — car meshes.
-// Four silhouettes built from boxes and cylinders, distinct enough to name
-// from a screenshot: GT coupe with a big wing, exposed open-wheeler, angular
-// wedge hatch, low prototype with a shark fin. Wheels are separate meshes
-// so they can spin and steer; brake lights brighten under braking.
+// SOLSTICE GP — car mesh factory.
+// Four silhouettes built from primitives, distinct enough to read at a
+// glance in a screenshot: GT coupe with a big wing, open-wheel formula
+// car, wedge hatch, and a low endurance prototype with a shark fin.
 
 import * as THREE from 'three';
 
-function box(w, h, d, color, x, y, z, opts = {}) {
-  const mesh = new THREE.Mesh(
-    new THREE.BoxGeometry(w, h, d),
-    new THREE.MeshLambertMaterial({ color, transparent: Boolean(opts.opacity), opacity: opts.opacity ?? 1 }),
-  );
+function mat(color, roughness = 0.42, metalness = 0.25) {
+  return new THREE.MeshStandardMaterial({ color, roughness, metalness });
+}
+
+function box(w, h, d, color, x, y, z, roughness) {
+  const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat(color, roughness));
   mesh.position.set(x, y, z);
-  if (opts.ry) mesh.rotation.y = opts.ry;
-  if (opts.rz) mesh.rotation.z = opts.rz;
-  if (opts.rx) mesh.rotation.x = opts.rx;
+  mesh.castShadow = true;
   return mesh;
 }
 
-function makeWheel(radius, width) {
+function wheel(radius, width, x, y, z) {
   const geo = new THREE.CylinderGeometry(radius, radius, width, 14);
-  geo.rotateZ(Math.PI / 2);
-  const wheel = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: 0x141518 }));
-  const hub = new THREE.Mesh(
-    new THREE.CylinderGeometry(radius * 0.45, radius * 0.45, width + 0.02, 10).rotateZ(Math.PI / 2),
-    new THREE.MeshLambertMaterial({ color: 0xb9bec8 }),
-  );
-  wheel.add(hub);
-  return wheel;
+  const mesh = new THREE.Mesh(geo, mat(0x121316, 0.9, 0));
+  mesh.rotation.z = Math.PI / 2;
+  mesh.position.set(x, y, z);
+  mesh.castShadow = true;
+  return mesh;
 }
 
-// Returns { group, wheels:{fl,fr,rl,rr}, brakeLights, flame, setBrake }.
-// Forward is +Z in car space; main.js aligns heading accordingly.
-export function buildCarMesh(spec, opts = {}) {
+function buildGtCoupe(spec, paint, accent) {
+  const g = new THREE.Group();
+  g.add(box(1.86, 0.34, 4.3, paint, 0, 0.42, 0)); // lower body
+  g.add(box(1.7, 0.3, 2.1, paint, 0, 0.72, -0.25)); // cabin deck
+  g.add(box(1.5, 0.26, 1.15, accent, 0, 0.92, -0.3, 0.2)); // glasshouse
+  g.add(box(1.98, 0.1, 0.5, accent, 0, 0.5, 2.05)); // front splitter lip
+  g.add(box(2.0, 0.08, 0.42, accent, 0, 1.06, -2.02)); // GT wing blade
+  g.add(box(0.09, 0.34, 0.3, accent, -0.8, 0.86, -2.0));
+  g.add(box(0.09, 0.34, 0.3, accent, 0.8, 0.86, -2.0));
+  g.add(box(0.16, 0.12, 0.3, 0x888d94, -0.45, 0.34, -2.18, 0.3)); // twin exhausts
+  g.add(box(0.16, 0.12, 0.3, 0x888d94, 0.45, 0.34, -2.18, 0.3));
+  return g;
+}
+
+function buildOpenWheel(spec, paint, accent) {
+  const g = new THREE.Group();
+  g.add(box(0.62, 0.3, 3.6, paint, 0, 0.44, 0.2)); // slim nose/body spine
+  g.add(box(0.28, 0.16, 1.5, paint, 0, 0.4, 2.2)); // nose cone
+  g.add(box(1.9, 0.07, 0.5, accent, 0, 0.28, 2.55)); // front wing
+  g.add(box(1.35, 0.07, 0.45, accent, 0, 0.98, -1.95)); // rear wing
+  g.add(box(0.08, 0.4, 0.3, accent, -0.55, 0.74, -1.95));
+  g.add(box(0.08, 0.4, 0.3, accent, 0.55, 0.74, -1.95));
+  g.add(box(0.9, 0.42, 1.5, paint, 0, 0.62, -0.9)); // sidepod mass
+  g.add(box(0.7, 0.3, 0.7, accent, 0, 0.86, -0.35, 0.2)); // cockpit rim
+  return g;
+}
+
+function buildWedgeHatch(spec, paint, accent) {
+  const g = new THREE.Group();
+  const body = box(1.8, 0.52, 4.0, paint, 0, 0.5, 0);
+  body.geometry.translate(0, 0, 0);
+  g.add(body);
+  const nose = box(1.78, 0.24, 1.1, paint, 0, 0.34, 1.85);
+  nose.rotation.x = 0.16;
+  g.add(nose);
+  g.add(box(1.55, 0.3, 1.5, accent, 0, 0.86, -0.55, 0.2)); // glass wedge
+  g.add(box(0.8, 0.16, 0.6, accent, 0, 1.06, 0.45)); // roof scoop
+  g.add(box(1.84, 0.07, 0.34, accent, 0, 0.94, -2.0)); // hatch spoiler
+  for (let i = 0; i < 4; i += 1) {
+    const fog = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.09, 0.06, 10),
+      new THREE.MeshBasicMaterial({ color: 0xfff3b0 }),
+    );
+    fog.rotation.x = Math.PI / 2;
+    fog.position.set(-0.54 + (i % 2) * 0.36 + Math.floor(i / 2) * 0.72 - 0.36, 0.42, 2.32);
+    g.add(fog);
+  }
+  return g;
+}
+
+function buildLmPrototype(spec, paint, accent) {
+  const g = new THREE.Group();
+  g.add(box(1.9, 0.3, 4.5, paint, 0, 0.36, 0)); // low slab body
+  const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.78, 16, 12), mat(accent, 0.15, 0.4));
+  canopy.scale.set(0.95, 0.5, 1.7);
+  canopy.position.set(0, 0.58, 0.35);
+  canopy.castShadow = true;
+  g.add(canopy);
+  const fin = box(0.07, 0.55, 1.5, accent, 0, 0.82, -1.15);
+  g.add(fin); // shark fin
+  g.add(box(1.96, 0.08, 0.5, accent, 0, 0.24, -2.2)); // diffuser
+  g.add(box(1.7, 0.06, 0.4, paint, 0, 0.9, -2.05)); // rear wing
+  g.add(box(0.08, 0.3, 0.3, accent, -0.7, 0.68, -2.05));
+  g.add(box(0.08, 0.3, 0.3, accent, 0.7, 0.68, -2.05));
+  return g;
+}
+
+const BUILDERS = {
+  gt: buildGtCoupe,
+  open: buildOpenWheel,
+  wedge: buildWedgeHatch,
+  lm: buildLmPrototype,
+};
+
+export function buildCarMesh(spec) {
   const group = new THREE.Group();
-  const body = spec.bodyColor;
-  const accent = spec.accentColor;
-  const ghost = Boolean(opts.ghost);
-  const opacity = ghost ? 0.38 : 1;
-  const add = (mesh) => {
-    if (ghost) {
-      mesh.material = new THREE.MeshBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.35, depthWrite: false });
-    }
-    group.add(mesh);
-    return mesh;
-  };
+  const paint = spec.color;
+  const accent = spec.accent;
+  const body = BUILDERS[spec.silhouette](spec, paint, accent);
+  group.add(body);
 
-  const wheels = {};
-  const wheelPos = {
-    fl: [-0.82, 0.34, 1.18], fr: [0.82, 0.34, 1.18],
-    rl: [-0.82, 0.36, -1.22], rr: [0.82, 0.36, -1.22],
-  };
-
-  if (spec.silhouette === 'gt-coupe') {
-    add(box(1.78, 0.42, 3.9, body, 0, 0.52, 0, { opacity }));
-    add(box(1.62, 0.34, 1.7, body, 0, 0.86, -0.25, { opacity }));            // cabin
-    add(box(1.5, 0.1, 0.7, 0x14161c, 0, 1.0, -0.3, { opacity }));            // glasshouse
-    add(box(2.0, 0.09, 0.5, accent, 0, 1.06, -1.95, { opacity }));           // GT wing
-    add(box(0.12, 0.34, 0.12, accent, -0.7, 0.86, -1.9, { opacity }));
-    add(box(0.12, 0.34, 0.12, accent, 0.7, 0.86, -1.9, { opacity }));
-    add(box(1.8, 0.2, 0.5, accent, 0, 0.34, 1.95, { opacity }));             // splitter
-    add(box(0.16, 0.16, 0.3, 0xd8d8d8, -0.45, 0.42, -2.0, { opacity }));    // exhausts
-    add(box(0.16, 0.16, 0.3, 0xd8d8d8, 0.45, 0.42, -2.0, { opacity }));
-  } else if (spec.silhouette === 'open-wheel') {
-    add(box(0.62, 0.3, 3.4, body, 0, 0.5, 0.1, { opacity }));               // narrow nose/body
-    add(box(1.9, 0.08, 0.55, accent, 0, 0.34, 2.0, { opacity }));           // front wing
-    add(box(1.7, 0.09, 0.5, accent, 0, 1.0, -1.95, { opacity }));           // rear wing
-    add(box(0.1, 0.42, 0.1, accent, -0.6, 0.78, -1.9, { opacity }));
-    add(box(0.1, 0.42, 0.1, accent, 0.6, 0.78, -1.9, { opacity }));
-    add(box(0.7, 0.42, 1.0, body, 0, 0.78, -0.7, { opacity }));             // cockpit tub
-    add(box(0.5, 0.22, 0.5, 0x14161c, 0, 1.02, -0.55, { opacity }));        // driver helmet area
-    add(box(0.16, 0.5, 0.16, accent, 0, 1.0, -1.3, { opacity }));           // airbox
-    wheelPos.fl = [-0.95, 0.38, 1.35]; wheelPos.fr = [0.95, 0.38, 1.35];
-    wheelPos.rl = [-0.98, 0.44, -1.35]; wheelPos.rr = [0.98, 0.44, -1.35];
-  } else if (spec.silhouette === 'wedge-hatch') {
-    const wedge = box(1.72, 0.5, 3.7, body, 0, 0.55, 0, { opacity });
-    wedge.rotation.x = -0.045;
-    add(wedge);
-    add(box(1.55, 0.3, 1.5, accent, 0, 0.9, -0.55, { opacity }));           // dark canopy
-    add(box(0.7, 0.16, 0.8, accent, 0, 1.02, -0.1, { opacity }));           // roof scoop
-    add(box(0.22, 0.14, 0.08, 0xfff2b0, -0.62, 0.52, 1.92, { opacity }));   // quad fog lamps
-    add(box(0.22, 0.14, 0.08, 0xfff2b0, -0.2, 0.52, 1.94, { opacity }));
-    add(box(0.22, 0.14, 0.08, 0xfff2b0, 0.2, 0.52, 1.94, { opacity }));
-    add(box(0.22, 0.14, 0.08, 0xfff2b0, 0.62, 0.52, 1.92, { opacity }));
-    add(box(1.74, 0.16, 0.3, accent, 0, 0.78, -1.88, { opacity }));         // rear louvre bar
-  } else {
-    // prototype
-    add(box(1.84, 0.3, 4.2, body, 0, 0.42, 0, { opacity }));
-    const canopyGeo = new THREE.SphereGeometry(0.78, 14, 10);
-    const canopy = new THREE.Mesh(canopyGeo, new THREE.MeshLambertMaterial({ color: 0x14202a, transparent: ghost, opacity }));
-    canopy.scale.set(0.95, 0.5, 1.7);
-    canopy.position.set(0, 0.62, 0.25);
-    if (ghost) canopy.material = new THREE.MeshBasicMaterial({ color: 0x9fe8ff, transparent: true, opacity: 0.35, depthWrite: false });
-    group.add(canopy);
-    add(box(0.1, 0.62, 1.5, accent, 0, 0.86, -0.9, { opacity }));           // shark fin
-    add(box(1.9, 0.08, 0.45, accent, 0, 0.82, -2.05, { opacity }));         // rear wing
-    add(box(1.86, 0.22, 0.4, accent, 0, 0.26, -2.05, { opacity }));         // diffuser
-    add(box(1.7, 0.1, 0.4, accent, 0, 0.3, 2.05, { opacity }));
+  // Wheels: exposed on the formula car, tucked on the others — in both
+  // cases separate meshes so they can spin and the fronts can steer.
+  const open = spec.silhouette === 'open';
+  const wheelY = spec.wheelRadius;
+  const spreadX = open ? 0.98 : 0.86;
+  const wheels = [];
+  const positions = [
+    [-spreadX, wheelY, 1.42, true], [spreadX, wheelY, 1.42, true],
+    [-spreadX, wheelY, -1.42, false], [spreadX, wheelY, -1.42, false],
+  ];
+  for (const [x, y, z, front] of positions) {
+    const w = wheel(spec.wheelRadius, open ? 0.34 : 0.3, x, y, z);
+    w.userData.front = front;
+    group.add(w);
+    wheels.push(w);
   }
 
-  // Headlights and brake lights shared by every silhouette.
-  const headMat = new THREE.MeshBasicMaterial({ color: 0xfff6cf });
-  for (const side of [-1, 1]) {
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.1, 0.06), headMat);
-    head.position.set(side * 0.58, 0.58, 2.02);
-    group.add(head);
-  }
-  const brakeMat = new THREE.MeshBasicMaterial({ color: 0x5a0f0c });
+  // Brake lights: two emissive bars that flare under braking.
+  const brakeMat = new THREE.MeshBasicMaterial({ color: 0x550f0a });
   const brakeLights = [];
-  for (const side of [-1, 1]) {
-    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.06), brakeMat.clone());
-    lamp.position.set(side * 0.55, 0.62, -2.03);
+  for (const side of [-0.55, 0.55]) {
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.1, 0.05), brakeMat.clone());
+    lamp.position.set(side, 0.56, -2.16);
     group.add(lamp);
     brakeLights.push(lamp);
   }
+  // Headlights for the night circuit.
+  const headMat = new THREE.MeshBasicMaterial({ color: 0x444433 });
+  for (const side of [-0.55, 0.55]) {
+    const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.09, 0.05), headMat.clone());
+    lamp.position.set(side, 0.5, 2.16);
+    group.add(lamp);
+  }
 
-  // Boost flame: a cone that main.js scales with boost state.
+  // Boost flame: a cone that appears at the exhaust while boosting.
   const flame = new THREE.Mesh(
-    new THREE.ConeGeometry(0.22, 1.3, 10),
-    new THREE.MeshBasicMaterial({ color: 0x7fd8ff, transparent: true, opacity: 0.85 }),
+    new THREE.ConeGeometry(0.17, 1.15, 10),
+    new THREE.MeshBasicMaterial({
+      color: 0x7ec8ff, transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false,
+    }),
   );
-  flame.rotation.x = Math.PI / 2;
-  flame.position.set(0, 0.42, -2.6);
+  flame.rotation.x = -Math.PI / 2;
+  flame.position.set(0, 0.36, -2.6);
   flame.visible = false;
   group.add(flame);
 
-  const radius = spec.silhouette === 'open-wheel' ? 0.4 : 0.35;
-  for (const [key, [x, y, z]] of Object.entries(wheelPos)) {
-    const wheel = makeWheel(key.startsWith('r') ? radius + 0.03 : radius, 0.3);
-    wheel.position.set(x, y, z);
-    if (ghost) wheel.visible = false;
-    group.add(wheel);
-    wheels[key] = wheel;
-  }
-
-  return {
-    group,
-    wheels,
-    brakeLights,
-    flame,
-    setBraking(on) {
-      for (const lamp of brakeLights) lamp.material.color.setHex(on ? 0xff2418 : 0x5a0f0c);
-    },
-    setBoosting(on) {
-      flame.visible = on;
-    },
-  };
+  group.userData.wheels = wheels;
+  group.userData.brakeLights = brakeLights;
+  group.userData.flame = flame;
+  return group;
 }
 
-export function poseCarMesh(carVisual, state) {
-  const { group, wheels } = carVisual;
+// Place a car mesh from its physics state: position, heading (with the
+// drift angle blended into the visual yaw), wheel spin and steer.
+export function poseCarMesh(group, state) {
   group.position.set(state.x, state.y + 0.02, state.z);
-  // Mesh forward is +Z; heading 0 faces +Z in world space too.
-  group.rotation.y = state.heading;
-  // Body roll into corners and a slight pitch under braking sell the
-  // weight transfer the physics is computing.
-  group.rotation.z = -state.steer * Math.min(1, Math.abs(state.speed) / 30) * 0.05 - state.driftAngle * 0.35;
-  group.rotation.x = (state.frontLoad - 0.5) * 0.06;
-  const spin = state.wheelSpin;
-  for (const key of ['fl', 'fr', 'rl', 'rr']) {
-    const wheel = wheels[key];
-    if (!wheel) continue;
-    wheel.rotation.x = spin;
-    if (key === 'fl' || key === 'fr') wheel.rotation.y = state.steer * 0.42;
+  group.rotation.set(0, state.heading - state.driftAngle * 0.55, 0);
+  const { wheels, brakeLights, flame } = group.userData;
+  for (const w of wheels) {
+    w.rotation.x = state.wheelSpin;
+    if (w.userData.front) w.rotation.y = state.steerVisual * 0.42;
+  }
+  const braking = state.lastInput && state.lastInput.brake > 0.08;
+  for (const lamp of brakeLights) {
+    lamp.material.color.setHex(braking ? 0xff2418 : 0x550f0a);
+  }
+  flame.visible = state.boosting > 0;
+  if (flame.visible) {
+    const flicker = 0.85 + Math.random() * 0.4;
+    flame.scale.set(flicker, flicker, flicker);
   }
 }

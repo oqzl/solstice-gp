@@ -1,101 +1,121 @@
 // SOLSTICE GP — rival AI drivers.
-// Each rival follows the spline with a personal line offset and aggression
-// level, brakes for the precomputed target speeds, and steers around slower
-// cars instead of ramming them. A soft rubber band (at most ±6% power,
-// applied only when the gap is large) keeps the field together without any
-// visible warping.
+// Each rival follows the spline's precomputed target-speed profile with
+// a personal line offset and aggression, lifts or changes line to pass
+// slower cars, and is kept honest by a soft rubber band that only leans
+// on cars that have drifted far from the player.
 
-import { getCarSpec } from '../config/carSpecs.js';
+import { createVehicleState, stepVehicle } from '../physics/vehiclePhysics.js';
 
 export const RIVAL_PROFILES = [
-  { name: 'V. KOVAC', carId: 'vortex-f09', aggression: 0.92, lineOffset: -1.2, skill: 0.99 },
-  { name: 'M. OKAFOR', carId: 'obsidian-lmx', aggression: 0.8, lineOffset: 1.4, skill: 0.965 },
-  { name: 'R. TANAKA', carId: 'aurelia-gt4', aggression: 0.86, lineOffset: 0.4, skill: 0.95 },
-  { name: 'L. MOREAU', carId: 'kestrel-b86', aggression: 0.95, lineOffset: -2.0, skill: 0.935 },
-  { name: 'J. LINDQVIST', carId: 'aurelia-gt4', aggression: 0.72, lineOffset: 2.1, skill: 0.915 },
+  { name: 'Vera Kade', carId: 'vortex-f09', aggression: 0.96, lineOffset: -1.2, skill: 0.99 },
+  { name: 'Marco Reyes', carId: 'aurelia-gt4', aggression: 0.9, lineOffset: 1.4, skill: 0.96 },
+  { name: 'June Park', carId: 'kestrel-b86', aggression: 0.93, lineOffset: 0.4, skill: 0.97 },
+  { name: 'Otto Lindqvist', carId: 'obsidian-lmx', aggression: 0.86, lineOffset: -0.5, skill: 0.94 },
+  { name: 'Sable Moreau', carId: 'aurelia-gt4', aggression: 0.99, lineOffset: 2.0, skill: 1.0 },
 ];
 
-export function createRivalDriver(profile) {
+// Rubber band: beyond a 55 m gap the trailing car gains up to +6% and
+// the leading car sheds up to -6%, eased in so it never feels scripted.
+export function computeRubberBandFactor(playerRaceDist, rivalRaceDist) {
+  const gap = playerRaceDist - rivalRaceDist; // >0: rival behind player
+  const beyond = Math.abs(gap) - 55;
+  if (beyond <= 0) return 1;
+  const lean = Math.min(0.06, (beyond / 220) * 0.06);
+  return gap > 0 ? 1 + lean : 1 - lean;
+}
+
+export function createRival(profile, carSpec, spline, startDistance, lateralOffset) {
+  const state = createVehicleState(carSpec, spline, startDistance, lateralOffset);
   return {
-    name: profile.name,
     profile,
-    spec: getCarSpec(profile.carId),
-    avoidOffset: 0,
-    reaction: 0,
+    state,
+    avoidSide: 0,
+    avoidTimer: 0,
+    paceFactor: 1,
   };
 }
 
-// Rubber band: only outside a 55 m gap, easing to ±6% at 160 m. Inside the
-// gap the field races honestly, so a pass earned stays earned.
-export function computeRubberBandFactor(driverDist, playerDist, spline) {
-  const gap = spline.progressDelta(playerDist, driverDist); // >0: player ahead
-  const abs = Math.abs(gap);
-  if (abs < 55) return 1;
-  const t = Math.min(1, (abs - 55) / 105);
-  return gap > 0 ? 1 + 0.06 * t : 1 - 0.06 * t;
-}
+// Produce one frame of driver inputs for a rival and step its physics.
+export function updateRival(rival, dt, spline, allStates, playerRaceDist, rivalRaceDist) {
+  const { state, profile } = rival;
+  const speed = Math.abs(state.velForward);
 
-export function buildRivalInput(driver, state, spline, allStates, dt) {
-  const spec = state.spec;
-  const speed = Math.abs(state.speed);
-  const lookahead = 7 + speed * 0.62;
-  const targetDist = state.trackDist + lookahead;
+  // Look ahead by speed so braking points arrive on time; in tight
+  // curvature the look-ahead shrinks so the aim point cannot jump
+  // across a hairpin to the road on the other side.
+  const hereFrame = spline.frameAtDistance(state.dist);
+  const lookAhead = (6 + speed * 0.55) / (1 + hereFrame.curvature * 7);
+  const aheadFrame = spline.frameAtDistance(state.dist + lookAhead);
+  const band = computeRubberBandFactor(playerRaceDist, rivalRaceDist);
+  rival.paceFactor += (band - rival.paceFactor) * Math.min(1, dt * 0.5);
+  let targetSpeed = Math.min(
+    aheadFrame.targetSpeed * profile.aggression * profile.skill * rival.paceFactor,
+    state.spec.topSpeed,
+  );
+  // Off the asphalt the only goal is to rejoin: aim central, cap speed.
+  const offRoad = Math.abs(state.lateral) > spline.spec.roadHalfWidth + 0.4;
+  if (offRoad) targetSpeed = Math.min(targetSpeed, 15);
 
-  // Avoidance: a slower car close ahead pushes the line offset to its side.
-  driver.reaction -= dt;
-  let avoid = 0;
-  const fx = Math.sin(state.heading);
-  const fz = Math.cos(state.heading);
+  // Desired lateral: personal line, plus an avoidance offset when a
+  // slower car blocks the corridor ahead.
+  let desiredLateral = profile.lineOffset;
+  rival.avoidTimer -= dt;
+  let blocked = false;
   for (const other of allStates) {
     if (other === state) continue;
-    const dx = other.x - state.x;
-    const dz = other.z - state.z;
-    const ahead = dx * fx + dz * fz;
-    const side = dx * fz - dz * fx;
-    if (ahead > 2 && ahead < 15 && Math.abs(side) < 2.6 && other.speed < state.speed + 2) {
-      avoid = side >= 0 ? -3.1 : 3.1;
-      driver.reaction = 0.7;
+    let gap = other.dist - state.dist;
+    if (gap < -spline.length / 2) gap += spline.length;
+    if (gap > spline.length / 2) gap -= spline.length;
+    if (gap > 2 && gap < 16 && Math.abs(other.lateral - state.lateral) < 2.4) {
+      blocked = true;
+      if (rival.avoidTimer <= 0) {
+        rival.avoidSide = other.lateral > state.lateral ? -1 : 1;
+        rival.avoidTimer = 1.1;
+      }
     }
   }
-  if (driver.reaction <= 0) driver.avoidOffset *= Math.exp(-dt * 2);
-  else driver.avoidOffset += (avoid - driver.avoidOffset) * Math.min(1, dt * 5);
+  if (rival.avoidTimer > 0) desiredLateral += rival.avoidSide * 3.4;
+  if (offRoad) desiredLateral *= 0.25;
+  const halfRoad = spline.spec.roadHalfWidth - 1.6;
+  desiredLateral = Math.max(-halfRoad, Math.min(halfRoad, desiredLateral));
 
-  const half = spline.spec.roadHalfWidth;
-  const wantedLateral = clamp(driver.profile.lineOffset + driver.avoidOffset, -half + 1.6, half - 1.6);
-  const frame = spline.frameAtDistance(targetDist);
-  const tx = frame.x + (-frame.tz) * wantedLateral;
-  const tz = frame.z + (frame.tx) * wantedLateral;
+  // Aim at a point on the desired line a little further up the road.
+  // Deep in the run-off, forget the line: aim at the centre of the
+  // road ahead and rejoin before anything else.
+  const deepOff = Math.abs(state.lateral) > spline.spec.roadHalfWidth + 2;
+  const aimFrame = spline.frameAtDistance(state.dist + lookAhead + 4);
+  const aimLateral = deepOff ? 0 : desiredLateral;
+  if (deepOff) targetSpeed = Math.min(targetSpeed, 12);
+  const aimX = aimFrame.pos.x + aimFrame.left.x * aimLateral;
+  const aimZ = aimFrame.pos.z + aimFrame.left.z * aimLateral;
+  const dx = aimX - state.x;
+  const dz = aimZ - state.z;
+  let targetHeading = Math.atan2(dx, dz);
+  // If the aim point sits more than ~70 degrees off the nose, it is on
+  // the far side of a fold in the track: trust the spline tangent
+  // under the car instead of steering at it.
+  const tangentHeading = Math.atan2(hereFrame.tangent.x, hereFrame.tangent.z);
+  let aimError = targetHeading - state.heading;
+  while (aimError > Math.PI) aimError -= Math.PI * 2;
+  while (aimError < -Math.PI) aimError += Math.PI * 2;
+  if (Math.abs(aimError) > 1.25) targetHeading = tangentHeading;
+  let headingError = targetHeading - state.heading;
+  while (headingError > Math.PI) headingError -= Math.PI * 2;
+  while (headingError < -Math.PI) headingError += Math.PI * 2;
+  const steer = Math.max(-1, Math.min(1, headingError * 2.4));
 
-  const dx = tx - state.x;
-  const dz = tz - state.z;
-  const targetHeading = Math.atan2(dx, dz);
-  let headingError = wrapAngle(targetHeading - state.heading);
-  const steer = clamp(headingError * 2.1, -1, 1);
-
-  // Speed control: aim at the corner speed a braking distance ahead, scaled
-  // by driver skill, and lift early when a corner is approaching fast.
-  const aheadFrame = spline.frameAtDistance(state.trackDist + speed * 1.15 + 10);
-  const cornerSpeed = Math.min(frame.targetSpeed, aheadFrame.targetSpeed) * (0.9 + driver.profile.skill * 0.13);
-  let throttle = 1;
+  // Throttle/brake from the speed error, with a lift when blocked.
+  let throttle = 0;
   let brake = 0;
-  if (speed > cornerSpeed + 1.2) {
-    throttle = 0;
-    brake = speed > cornerSpeed + 7 ? 0.95 : 0.45;
-  } else if (speed > cornerSpeed - 3) {
-    throttle = 0.55;
+  const error = targetSpeed - speed;
+  if (error > 0.6) throttle = Math.min(1, error / 6);
+  else if (error < -1.2) brake = Math.min(1, -error / 9);
+  if (blocked && speed > 14) {
+    throttle *= 0.55;
+    if (error < 2) brake = Math.max(brake, 0.25);
   }
-  if (Math.abs(headingError) > 0.5 && speed > 16) { throttle = Math.min(throttle, 0.3); }
 
-  const drifting = Math.abs(steer) > 0.82 && speed > 20 && brake > 0;
-  return { throttle, brake, steer, drift: drifting, boost: state.boostCharge > 0.85 && Math.abs(headingError) < 0.08 && speed > 24 };
-}
-
-function clamp(v, lo, hi) {
-  return Math.min(hi, Math.max(lo, v));
-}
-
-export function wrapAngle(a) {
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
-  return a;
+  const input = { throttle, brake, steer, drift: false, boost: false };
+  stepVehicle(state, input, dt, spline);
+  return input;
 }

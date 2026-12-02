@@ -1,206 +1,227 @@
 // SOLSTICE GP — HUD and screens.
-// All DOM lives in index.html; this file caches it, keeps the four-corner
-// HUD current, draws the minimap, and renders the garage cards and results
-// table. The centre of the screen is never touched while racing.
+// Four-corner racing HUD (position/lap top-left, race clock top-centre,
+// speed cluster bottom-right, hints bottom-left), a live minimap, and
+// the title / garage / results / pause screens. The centre of the
+// screen is never covered while driving.
 
-import { CAR_SPECS } from '../config/carSpecs.js';
-import { TRACK_SPECS } from '../config/trackSpecs.js';
-import { formatGap, formatRaceTime } from '../race/raceDirector.js';
+import { formatRaceTime, formatGap } from '../race/raceDirector.js';
 
-const $ = (id) => document.getElementById(id);
+function el(id) {
+  return document.getElementById(id);
+}
 
 export class RaceHud {
   constructor() {
-    this.el = {
-      hud: $('hud'),
-      position: $('hud-position'),
-      lap: $('hud-lap'),
-      clock: $('hud-clock'),
-      gap: $('hud-gap'),
-      banner: $('hud-banner'),
-      speed: $('hud-speed-value'),
-      gear: $('hud-gear'),
-      rpmFill: $('hud-rpm-fill'),
-      boost: $('hud-boost'),
-      boostFill: $('hud-boost-fill'),
-      boostLabel: $('hud-boost-label'),
-      wrongWay: $('hud-wrongway'),
-      hint: $('hud-hint'),
-      lights: $('start-lights'),
-      lamps: [...document.querySelectorAll('#start-lights .lamp')],
-      countdownWord: $('countdown-word'),
-      minimap: $('minimap'),
-      status: $('status'),
-    };
-    this.bannerTimer = null;
-    this.minimapPath = null;
+    this.root = el('hud');
+    this.posEl = el('hudPos');
+    this.lapEl = el('hudLap');
+    this.clockEl = el('hudClock');
+    this.gapEl = el('hudGap');
+    this.bannerEl = el('hudBanner');
+    this.speedEl = el('hudSpeed');
+    this.gearEl = el('hudGear');
+    this.rpmBar = el('hudRpmBar');
+    this.boostBar = el('hudBoostBar');
+    this.boostLabel = el('hudBoostLabel');
+    this.lightsEl = el('hudLights');
+    this.wrongWayEl = el('hudWrongWay');
+    this.hintEl = el('hudHint');
+    this.minimap = el('minimap');
+    this.minimapCtx = this.minimap.getContext('2d');
+    this.bannerTimer = 0;
   }
 
   showHud(visible) {
-    this.el.hud.hidden = !visible;
+    this.root.hidden = !visible;
   }
 
   showScreen(name) {
-    for (const id of ['screen-title', 'screen-garage', 'screen-results', 'screen-pause']) {
-      $(id).hidden = id !== `screen-${name}`;
+    for (const id of ['screenTitle', 'screenGarage', 'screenResults', 'screenPause']) {
+      el(id).hidden = id !== name;
+    }
+    if (!name) {
+      for (const id of ['screenTitle', 'screenGarage', 'screenResults', 'screenPause']) {
+        el(id).hidden = true;
+      }
     }
   }
 
-  hideScreens() {
-    this.showScreen('none');
+  banner(text, seconds = 2.2) {
+    this.bannerEl.textContent = text;
+    this.bannerEl.hidden = !text;
+    this.bannerTimer = seconds;
   }
 
-  updateHud(data) {
-    this.el.position.textContent = `POS ${data.position}/${data.totalCars}`;
-    this.el.lap.textContent = `LAP ${Math.min(data.lap, data.totalLaps)}/${data.totalLaps}`;
-    this.el.clock.textContent = formatRaceTime(data.raceMs);
-    this.el.gap.textContent = data.gapMs != null ? formatGap(-Math.abs(data.gapMs)) : (data.lastLapMs ? `LAP ${formatRaceTime(data.lastLapMs)}` : '');
-    this.el.speed.textContent = String(Math.round(data.speedKmh));
-    this.el.gear.textContent = data.speedKmh < 1 && data.gear === 1 ? 'N' : String(data.gear);
-    this.el.rpmFill.style.width = `${Math.round(data.rpmFrac * 100)}%`;
-    this.el.boostFill.style.width = `${Math.round(data.boost * 100)}%`;
-    const ready = data.boost >= 0.99;
-    this.el.boost.classList.toggle('ready', ready);
-    this.el.boostLabel.textContent = ready ? 'BOOST READY' : 'BOOST';
-    this.el.wrongWay.hidden = !data.wrongWay;
-    this.el.status.textContent = `Position ${data.position} of ${data.totalCars}, lap ${data.lap} of ${data.totalLaps}, ${Math.round(data.speedKmh)} kilometres per hour`;
-  }
-
-  setLights(litCount, go) {
-    this.el.lights.hidden = litCount <= 0 && !go;
-    this.el.lights.classList.toggle('go', Boolean(go));
-    this.el.lamps.forEach((lamp, i) => lamp.classList.toggle('on', go || i < litCount));
-    this.el.countdownWord.hidden = !go;
-  }
-
-  hideLights() {
-    this.el.lights.hidden = true;
-    this.el.countdownWord.hidden = true;
-  }
-
-  showBanner(text, ms = 2200, kind = '') {
-    if (!text) return;
-    this.el.banner.textContent = text;
-    this.el.banner.className = kind;
-    this.el.banner.hidden = false;
-    if (this.bannerTimer) clearTimeout(this.bannerTimer);
-    this.bannerTimer = setTimeout(() => { this.el.banner.hidden = true; }, ms);
-  }
-
-  setHintVisible(visible) {
-    this.el.hint.style.display = visible ? '' : 'none';
-  }
-
-  // Minimap: the whole circuit outline, the finish tick, rival dots and a
-  // player arrow. Path is cached per track.
-  prepareMinimap(spline) {
-    const samples = spline.samples;
-    let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
-    for (const s of samples) {
-      minX = Math.min(minX, s.x); maxX = Math.max(maxX, s.x);
-      minZ = Math.min(minZ, s.z); maxZ = Math.max(maxZ, s.z);
+  tickBanner(dt) {
+    if (this.bannerTimer > 0) {
+      this.bannerTimer -= dt;
+      if (this.bannerTimer <= 0) this.bannerEl.hidden = true;
     }
-    const scale = Math.min(140 / (maxX - minX), 140 / (maxZ - minZ));
-    this.minimapPath = samples.filter((_, i) => i % 6 === 0).map((s) => ({
-      x: 74 + (s.x - (minX + maxX) / 2) * scale,
-      y: 74 + (s.z - (minZ + maxZ) / 2) * scale,
-    }));
-    const start = spline.frameAtDistance(0);
-    this.minimapStart = {
-      x: 74 + (start.x - (minX + maxX) / 2) * scale,
-      y: 74 + (start.z - (minZ + maxZ) / 2) * scale,
-    };
-    this.minimapToMap = (x, z) => ({
-      x: 74 + (x - (minX + maxX) / 2) * scale,
-      y: 74 + (z - (minZ + maxZ) / 2) * scale,
+  }
+
+  setLights(litCount, green) {
+    this.lightsEl.hidden = false;
+    const lamps = this.lightsEl.querySelectorAll('.lamp');
+    lamps.forEach((lamp, i) => {
+      lamp.className = `lamp${green ? ' green' : i < litCount ? ' lit' : ''}`;
     });
   }
 
-  drawMinimap(cars, playerState) {
-    if (!this.minimapPath || !this.minimapToMap) return;
-    const ctx = this.el.minimap.getContext('2d');
-    ctx.clearRect(0, 0, 148, 148);
-    ctx.beginPath();
-    this.minimapPath.forEach((p, i) => (i === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
-    ctx.closePath();
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-    if (this.minimapStart) {
-      ctx.fillStyle = '#ffd75e';
-      ctx.fillRect(this.minimapStart.x - 4, this.minimapStart.y - 2, 8, 4);
+  hideLights() {
+    this.lightsEl.hidden = true;
+  }
+
+  // Main per-frame HUD refresh.
+  update({ director, playerState, gapSeconds }) {
+    const standing = director.playerStanding();
+    this.posEl.textContent = `POS ${standing.position}/${standing.of}`;
+    const entry = director.entry('player');
+    const lapShown = Math.min(entry.lap || 1, director.totalLaps);
+    this.lapEl.textContent = director.mode === 'timetrial'
+      ? `LAP ${lapShown}/${director.totalLaps}`
+      : `LAP ${lapShown}/${director.totalLaps}`;
+    this.clockEl.textContent = formatRaceTime(director.clockMs);
+    if (entry.lastLapMs != null) {
+      const delta = entry.bestLapMs != null && entry.lastLapMs !== entry.bestLapMs
+        ? entry.lastLapMs - entry.bestLapMs
+        : 0;
+      this.gapEl.textContent = director.mode === 'timetrial'
+        ? `BEST ${formatRaceTime(entry.bestLapMs)}`
+        : `${formatGap(-gapSeconds)} vs LEADER · LAP ${formatRaceTime(entry.lastLapMs)}${delta ? ` (${formatGap(delta / 1000)})` : ''}`;
+    } else {
+      this.gapEl.textContent = director.mode === 'timetrial' ? 'TIME TRIAL' : '';
     }
+    const kmh = Math.round(Math.abs(playerState.velForward) * 3.6);
+    this.speedEl.textContent = String(kmh);
+    this.gearEl.textContent = playerState.velForward < -0.4 ? 'R' : String(playerState.gear + 1);
+    const rpmRatio = (playerState.rpm - playerState.spec.idleRpm)
+      / (playerState.spec.maxRpm - playerState.spec.idleRpm);
+    this.rpmBar.style.width = `${Math.min(100, Math.max(0, rpmRatio * 100))}%`;
+    this.rpmBar.style.background = rpmRatio > 0.55 && rpmRatio < 0.78
+      ? '#2fe07a'
+      : rpmRatio > 0.9 ? '#ff3b30' : '#ffc22e';
+    this.boostBar.style.width = `${Math.round(playerState.boostCharge * 100)}%`;
+    this.boostLabel.textContent = playerState.boosting > 0
+      ? 'BOOST!'
+      : playerState.boostCharge > 0.35 ? 'BOOST READY' : 'DRIFT TO CHARGE';
+    this.wrongWayEl.hidden = !playerState.wrongWay;
+  }
+
+  // Minimap: the whole spline as a polyline, cars as dots, the finish
+  // line as a chequer tick. Drawn in track-local coordinates.
+  drawMinimap(spline, cars, playerState) {
+    const ctx = this.minimapCtx;
+    const w = this.minimap.width;
+    const h = this.minimap.height;
+    ctx.clearRect(0, 0, w, h);
+    if (!this.mapTransform) {
+      let minX = Infinity; let maxX = -Infinity; let minZ = Infinity; let maxZ = -Infinity;
+      for (const p of spline.samples) {
+        minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x);
+        minZ = Math.min(minZ, p.z); maxZ = Math.max(maxZ, p.z);
+      }
+      const scale = Math.min(w / (maxX - minX + 30), h / (maxZ - minZ + 30));
+      this.mapTransform = { minX, minZ, scale, w, h, spanX: maxX - minX, spanZ: maxZ - minZ };
+    }
+    const t = this.mapTransform;
+    const px = (x) => (x - t.minX) * t.scale + (t.w - t.spanX * t.scale) / 2;
+    const pz = (z) => (z - t.minZ) * t.scale + (t.h - t.spanZ * t.scale) / 2;
+    ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    spline.samples.forEach((p, i) => {
+      if (i % 4 !== 0) return;
+      if (i === 0) ctx.moveTo(px(p.x), pz(p.z));
+      else ctx.lineTo(px(p.x), pz(p.z));
+    });
+    ctx.closePath();
+    ctx.stroke();
+    const start = spline.frameAtDistance(0);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(px(start.pos.x) - 3, pz(start.pos.z) - 3, 6, 6);
     for (const car of cars) {
-      const p = this.minimapToMap(car.state.x, car.state.z);
+      ctx.fillStyle = car === playerState ? '#ffd60a' : '#ff5a4e';
       ctx.beginPath();
-      ctx.arc(p.x, p.y, car.isPlayer ? 4 : 3, 0, Math.PI * 2);
-      ctx.fillStyle = car.isPlayer ? '#7dff9a' : '#ff8a7a';
+      ctx.arc(px(car.x), pz(car.z), car === playerState ? 4 : 3, 0, Math.PI * 2);
       ctx.fill();
     }
-    const pp = this.minimapToMap(playerState.x, playerState.z);
-    ctx.save();
-    ctx.translate(pp.x, pp.y);
-    ctx.rotate(Math.atan2(Math.sin(playerState.heading), Math.cos(playerState.heading)) * 0 + Math.atan2(Math.cos(playerState.heading), -Math.sin(playerState.heading)) + Math.PI);
-    ctx.fillStyle = '#7dff9a';
+    // Player heading arrow.
+    ctx.strokeStyle = '#ffd60a';
     ctx.beginPath();
-    ctx.moveTo(0, -6);
-    ctx.lineTo(4, 5);
-    ctx.lineTo(-4, 5);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
+    ctx.moveTo(px(playerState.x), pz(playerState.z));
+    ctx.lineTo(
+      px(playerState.x) + Math.sin(playerState.heading) * 9,
+      pz(playerState.z) + Math.cos(playerState.heading) * 9,
+    );
+    ctx.stroke();
   }
 
-  buildGarage(selectedCarId, selectedTrackId, onChange) {
-    const carRow = $('garage-cars');
-    const trackRow = $('garage-tracks');
-    carRow.innerHTML = '';
-    trackRow.innerHTML = '';
-    for (const car of CAR_SPECS) {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = `card${car.id === selectedCarId ? ' selected' : ''}`;
-      const color = `#${car.bodyColor.toString(16).padStart(6, '0')}`;
-      card.innerHTML = `<div class="swatch" style="background:${color}"></div><h3>${car.name}</h3><p>${car.description}</p>` +
-        statRow('TOP SPEED', car.ratings.topSpeed) + statRow('ACCEL', car.ratings.acceleration) +
-        statRow('CORNER', car.ratings.cornering) + statRow('DRIFT', car.ratings.drift);
-      card.addEventListener('click', () => onChange({ carId: car.id }));
-      carRow.appendChild(card);
-    }
-    for (const track of TRACK_SPECS) {
-      const card = document.createElement('button');
-      card.type = 'button';
-      card.className = `card${track.id === selectedTrackId ? ' selected' : ''}`;
-      card.innerHTML = `<h3>${track.name}</h3><p>Signature corner: ${track.signatureCorner}. ${track.laps} laps.</p>` +
-        `<div class="stat"><span>CIRCUIT</span><span>${track.shortName}</span></div>`;
-      card.addEventListener('click', () => onChange({ trackId: track.id }));
-      trackRow.appendChild(card);
-    }
+  resetMinimap() {
+    this.mapTransform = null;
   }
 
-  renderResults(results, playerEntry, note) {
-    const tbody = document.querySelector('#results-table tbody');
-    tbody.innerHTML = '';
-    const winner = results[0];
-    for (const row of results) {
-      const tr = document.createElement('tr');
-      if (row.isPlayer) tr.className = 'player';
-      const gap = row.position === 1 || row.totalMs == null || !winner || winner.totalMs == null
-        ? '—'
-        : formatGap(row.totalMs - winner.totalMs);
-      tr.innerHTML = `<td>${row.position}</td><td>${row.name}</td><td>${row.finished ? formatRaceTime(row.totalMs) : 'DNF'}</td><td>${formatRaceTime(row.bestLapMs)}</td><td>${gap}</td>`;
-      tbody.appendChild(tr);
-    }
-    $('results-title').textContent = playerEntry && results[0] && results[0].isPlayer ? 'VICTORY — 1ST PLACE' : 'RESULTS';
-    $('results-note').textContent = note ?? '';
+  toggleHint() {
+    this.hintEl.hidden = !this.hintEl.hidden;
+    return !this.hintEl.hidden;
   }
 }
 
-function statRow(label, value) {
-  const bars = '●'.repeat(value) + '○'.repeat(5 - value);
-  return `<div class="stat"><span>${label}</span><span>${bars}</span></div>`;
+// Garage: one card per car and per track, click to select, plus the
+// two mode buttons. Rendering is data-driven from the spec tables.
+export function renderGarage({ cars, tracks, selectedCar, selectedTrack, onSelectCar, onSelectTrack, onRace, onTimeTrial }) {
+  const carGrid = el('garageCars');
+  carGrid.innerHTML = '';
+  for (const spec of cars) {
+    const card = document.createElement('button');
+    card.className = `card${spec.id === selectedCar ? ' selected' : ''}`;
+    card.innerHTML = `
+      <span class="cardName">${spec.name}</span>
+      <span class="cardTag">${spec.tagline}</span>
+      <span class="cardStats">
+        SPD ${'●'.repeat(spec.ratings.speed)}${'○'.repeat(5 - spec.ratings.speed)}
+        ACC ${'●'.repeat(spec.ratings.accel)}${'○'.repeat(5 - spec.ratings.accel)}<br>
+        CRN ${'●'.repeat(spec.ratings.corner)}${'○'.repeat(5 - spec.ratings.corner)}
+        DRF ${'●'.repeat(spec.ratings.drift)}${'○'.repeat(5 - spec.ratings.drift)}
+      </span>`;
+    card.addEventListener('click', () => onSelectCar(spec.id));
+    carGrid.appendChild(card);
+  }
+  const trackGrid = el('garageTracks');
+  trackGrid.innerHTML = '';
+  for (const spec of tracks) {
+    const card = document.createElement('button');
+    card.className = `card${spec.id === selectedTrack ? ' selected' : ''}`;
+    card.innerHTML = `
+      <span class="cardName">${spec.name}</span>
+      <span class="cardTag">${spec.subtitle}</span>`;
+    card.addEventListener('click', () => onSelectTrack(spec.id));
+    trackGrid.appendChild(card);
+  }
+  el('btnRace').onclick = onRace;
+  el('btnTimeTrial').onclick = onTimeTrial;
 }
 
-export function ordinal(n) {
-  return ['1ST', '2ND', '3RD', '4TH', '5TH', '6TH'][n - 1] ?? `${n}TH`;
+export function renderResults({ title, rows, playerId, onGarage, onNext, nextLabel }) {
+  el('resultsTitle').textContent = title;
+  const body = el('resultsBody');
+  body.innerHTML = '';
+  const leader = rows[0];
+  for (const row of rows) {
+    const tr = document.createElement('tr');
+    if (row.id === playerId) tr.className = 'playerRow';
+    const gap = row.finished && leader.finished && row !== leader
+      ? formatGap((row.totalMs - leader.totalMs) / 1000)
+      : row.finished ? '' : 'DNF';
+    tr.innerHTML = `
+      <td>${row.position}</td>
+      <td>${row.name}</td>
+      <td>${row.finished ? formatRaceTime(row.totalMs) : '—'}</td>
+      <td>${formatRaceTime(row.bestLapMs)}</td>
+      <td>${gap}</td>`;
+    body.appendChild(tr);
+  }
+  el('btnGarage').onclick = onGarage;
+  const next = el('btnNext');
+  next.textContent = nextLabel;
+  next.onclick = onNext;
 }
