@@ -18,6 +18,8 @@ export class RaceHud {
     this.clockEl = el('hudClock');
     this.gapEl = el('hudGap');
     this.bannerEl = el('hudBanner');
+    this.splashEl = el('hudPosSplash');
+    this.splashTimer = 0;
     this.speedEl = el('hudSpeed');
     this.gearEl = el('hudGear');
     this.rpmBar = el('hudRpmBar');
@@ -52,10 +54,36 @@ export class RaceHud {
     this.bannerTimer = seconds;
   }
 
+  // The dramatic one: a place gained slams into the centre of the
+  // screen huge — "3rd." — holds a beat, then zips up-left and
+  // shrinks into the POS readout it just updated.
+  positionSplash(place) {
+    const ordinals = ['', '1st.', '2nd.', '3rd.', '4th.', '5th.', '6th.'];
+    this.splashEl.innerHTML = `<span class="splashPlace">${ordinals[place] || `${place}th.`}</span>`
+      + '<span class="splashSub">POSITION UP</span>';
+    this.splashEl.hidden = false;
+    // Measure both ends of the flight: the splash's own centre and
+    // the POS readout's centre, plus the shrink ratio between them.
+    const s = this.splashEl.getBoundingClientRect();
+    const p = this.posEl.getBoundingClientRect();
+    const placeH = this.splashEl.querySelector('.splashPlace').getBoundingClientRect().height;
+    this.splashEl.style.setProperty('--fx', `${(p.left + p.width / 2) - (s.left + s.width / 2)}px`);
+    this.splashEl.style.setProperty('--fy', `${(p.top + p.height / 2) - (s.top + s.height / 2)}px`);
+    this.splashEl.style.setProperty('--fs', Math.max(0.16, p.height / Math.max(1, placeH)).toFixed(3));
+    this.splashEl.classList.remove('show');
+    void this.splashEl.offsetWidth; // restart the animation
+    this.splashEl.classList.add('show');
+    this.splashTimer = 1.6;
+  }
+
   tickBanner(dt) {
     if (this.bannerTimer > 0) {
       this.bannerTimer -= dt;
       if (this.bannerTimer <= 0) this.bannerEl.hidden = true;
+    }
+    if (this.splashTimer > 0) {
+      this.splashTimer -= dt;
+      if (this.splashTimer <= 0) this.splashEl.hidden = true;
     }
   }
 

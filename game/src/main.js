@@ -2,7 +2,7 @@
 // Wires the modules together: menu flow, grid placement, the start
 // ritual, the race loop (physics, AI, collisions, laps, effects,
 // audio, HUD), time-trial ghosts, and the screenshot staging used to
-// capture the entry's four stills from real frames (?shot=...).
+// capture the entry's five stills from real frames (?shot=...).
 
 import * as THREE from 'three';
 import { CAR_SPECS, carSpecById } from './config/carSpecs.js';
@@ -77,7 +77,7 @@ addEventListener('keydown', (ev) => {
   if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(ev.code)) ev.preventDefault();
   keys.add(ev.code);
   if (!race) return;
-  if (ev.code === 'KeyC') race.scene.cycleCamera();
+  if (ev.code === 'KeyC') { race.scene.cycleCamera(); race.manualCamera = true; }
   if (ev.code === 'KeyL') race.racingLine.visible = !race.racingLine.visible;
   if (ev.code === 'KeyH') hud.toggleHint();
   if (ev.code === 'KeyM') audio.toggleMute();
@@ -214,7 +214,8 @@ function buildRace(mode, demo = false) {
     mode, trackSpec, spline, scene, racingLine, gantry, effects, streaks,
     director, playerState, playerMesh, rivals, rivalMeshes, ghost, ghostMesh,
     demoDriver, demo, demoActive: demo,
-    started: false, finishedShown: false, resetBannerTimer: 0,
+    started: false, finishedShown: false, resetBannerTimer: 0, prevPosition: null,
+    passSigns: new Map(), leadTime: 0, camBefore: null, manualCamera: false, autoCockpit: false,
     names: new Map([['player', demo ? 'DEMO' : 'YOU']]),
   };
 }
@@ -232,6 +233,7 @@ function startRace(mode, demo = false) {
   hud.showHud(true);
   hud.hideLights();
   audio.start();
+  audio.setMusic('race');
 }
 
 function togglePause() {
@@ -259,6 +261,7 @@ function showGarageRefresh() {
   garagePreviews.setSelected(selection.carId);
   hud.showScreen('screenGarage');
   appState = 'garage';
+  audio.setMusic('garage');
 }
 
 function showResults() {
@@ -289,6 +292,7 @@ function showResults() {
   hud.showScreen('screenResults');
   hud.showHud(false);
   appState = 'results';
+  audio.setMusic('garage');
   audio.fanfare();
 }
 
@@ -379,7 +383,7 @@ function loop(now) {
   const allStates = [playerState, ...race.rivals.map((r) => r.state)];
   for (let i = 0; i < allStates.length; i += 1) {
     for (let j = i + 1; j < allStates.length; j += 1) {
-      if (resolveCarCollision(allStates[i], allStates[j])) audio.scrape();
+      if (resolveCarCollision(allStates[i], allStates[j])) { audio.scrape(); audio.thud(); }
     }
   }
 
@@ -443,13 +447,15 @@ function loop(now) {
     / (playerState.spec.maxRpm - playerState.spec.idleRpm);
   audio.setEngine(rpmRatio, playerState.lastInput.throttle, Math.abs(playerState.velForward) / playerState.spec.topSpeed);
   const sliding = Math.abs(playerState.velLateral) > 2.4 || playerState.drifting ? 1 : 0;
-  audio.setSkid(sliding * Math.min(1, Math.abs(playerState.velForward) / 20));
+  audio.setSkid(sliding * Math.min(1, Math.abs(playerState.velForward) / 20), playerState.drifting);
+  if (playerState.railHit > 0.55) audio.thud();
   if (playerState.lastInput.boost && playerState.boosting > 0.9) audio.boostWhoosh();
 
   poseCarMesh(race.playerMesh, playerState);
   race.rivals.forEach((rival, i) => poseCarMesh(race.rivalMeshes[i], rival.state));
   const finished = director.phase === 'finished';
   race.scene.updateCamera(playerState, dt, finished);
+  race.playerMesh.userData.steeringWheel.visible = race.scene.cameraMode === 3;
   race.scene.render();
   hud.update({
     director,
@@ -458,6 +464,49 @@ function loop(now) {
   });
   hud.drawMinimap(spline, allStates, playerState);
   hud.tickBanner(dt);
+
+  // A place gained is a moment: splash it centre-screen with a sting.
+  const standingNow = director.playerStanding();
+  if (race.prevPosition != null && standingNow.position < race.prevPosition
+    && director.phase === 'racing') {
+    hud.positionSplash(standingNow.position);
+    audio.positionUp();
+  }
+  race.prevPosition = standingNow.position;
+
+  // Passing air: a whoosh each time the player trades places with a
+  // rival — up-sweep when passing, down-sweep when passed.
+  for (const r of race.rivals) {
+    const diff = director.entry(r.profile.name).raceDist - playerEntry.raceDist;
+    const prev = race.passSigns.get(r.profile.name);
+    if (prev != null && director.phase === 'racing' && Math.abs(playerState.velForward) > 8) {
+      if (prev > 0 && diff <= 0) audio.whoosh(false);
+      else if (prev < 0 && diff >= 0) audio.whoosh(true);
+    }
+    race.passSigns.set(r.profile.name, diff);
+  }
+
+  // Alone at the front is a reward: after a clear lead holds for a
+  // moment the view drops into the driver's seat, and it hands back
+  // the chase view the second the fight resumes. A manual camera
+  // key (C) disables the automation for the rest of the race.
+  if (race.mode === 'race' && !race.manualCamera && director.phase === 'racing') {
+    const second = standingNow.rows[1];
+    const gapM = standingNow.position === 1 && second
+      ? playerEntry.raceDist - second.raceDist
+      : 0;
+    race.leadTime = gapM > 40 ? race.leadTime + dt : Math.max(0, race.leadTime - dt * 2);
+    if (!race.autoCockpit && race.leadTime > 1.6
+      && race.scene.cameraMode !== 2 && race.scene.cameraMode !== 3) {
+      race.camBefore = race.scene.cameraMode;
+      race.scene.cameraMode = 3;
+      race.autoCockpit = true;
+    } else if (race.autoCockpit && (standingNow.position !== 1 || gapM < 22)) {
+      race.scene.cameraMode = race.camBefore != null ? race.camBefore : 0;
+      race.autoCockpit = false;
+      race.leadTime = 0;
+    }
+  }
 
   if (finished && !race.finishedShown) {
     race.finishedShown = true;
@@ -601,6 +650,40 @@ function stageBraking() {
   };
 }
 
+function stageCockpit() {
+  stageCommon('azure-cliff', 'aurelia-gt4');
+  const { spline, playerState, director } = race;
+  director.clockMs = 76400;
+  race.scene.cameraMode = 3; // driver's view
+  // A fast stretch a third of the way round, clear of the pack:
+  // alone in the lead is exactly when this view takes over.
+  const runDist = spline.length * 0.36;
+  placeCar(playerState, spline, runDist, 0.3, 34);
+  forceEntry('player', 2, spline.length + runDist);
+  const playerEntry = director.entry('player');
+  playerEntry.lastLapMs = 54120;
+  playerEntry.bestLapMs = 54120;
+  // One rival far behind, the rest further back still: P1, solo.
+  race.rivals.forEach((rival, i) => {
+    const back = [70, 95, 130, 170, 215][i];
+    placeCar(rival.state, spline, runDist - back, i % 2 === 0 ? -2.2 : 2.4, 31);
+    forceEntry(rival.profile.name, 2, spline.length + runDist - back);
+  });
+  race.playerMesh.userData.steeringWheel.visible = true;
+  staging = (dt) => {
+    stepVehicle(playerState, { throttle: 1, brake: 0, steer: 0, drift: false, boost: false }, dt, spline);
+    race.rivals.forEach((rival) => {
+      stepVehicle(rival.state, { throttle: 0.9, brake: 0, steer: 0, drift: false, boost: false }, dt, spline);
+    });
+    playerState.steerVisual = 0.5; // wheel visibly turned in the still
+    poseCarMesh(race.playerMesh, playerState);
+    race.rivals.forEach((rival, i) => poseCarMesh(race.rivalMeshes[i], rival.state));
+    race.scene.updateCamera(playerState, dt);
+    hud.update({ director, playerState, gapSeconds: 0 });
+    hud.drawMinimap(spline, [playerState, ...race.rivals.map((r) => r.state)], playerState);
+  };
+}
+
 function stageFinish() {
   stageCommon('azure-cliff', 'aurelia-gt4');
   const { spline, playerState, director } = race;
@@ -628,10 +711,20 @@ const STAGERS = {
   cover: stageCover,
   grid: stageGrid,
   braking: stageBraking,
+  cockpit: stageCockpit,
   finish: stageFinish,
 };
 
 // ---------------------------------------------------------------------
+
+// Menu feedback on every button and card in the game; the
+// race-start buttons get the two-note confirm instead of a tick.
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest('button');
+  if (!b) return;
+  if (['btnRace', 'btnTimeTrial', 'btnDemoRace', 'btnDemoTimeTrial'].includes(b.id)) audio.uiConfirm();
+  else audio.uiClick();
+});
 
 document.getElementById('btnToGarage').addEventListener('click', () => {
   audio.start();

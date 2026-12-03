@@ -162,9 +162,43 @@ export function buildCarMesh(spec) {
   flame.visible = false;
   group.add(flame);
 
+  // Steering wheel for the driver's view: a tilted rim on a short
+  // column, placed so only its top half rises into the frame from
+  // the cockpit camera. Hidden in every other view — it is posed
+  // (turning with the steering) but only the player car's is ever
+  // switched on, by the main loop when the driver camera is active.
+  const wheelTilt = new THREE.Group();
+  wheelTilt.position.set(0, 0.82, 1.3);
+  wheelTilt.rotation.x = -0.3;
+  const wheelSpin = new THREE.Group();
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.027, 10, 24), mat(0x17181c, 0.85, 0.05));
+  rim.castShadow = true;
+  wheelSpin.add(rim);
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 12), mat(0x23252b, 0.7, 0.1));
+  hub.rotation.x = Math.PI / 2;
+  wheelSpin.add(hub);
+  // T-spokes: one bar across, one short bar dropping to the rim.
+  const spokeH = box(0.32, 0.04, 0.03, 0x23252b, 0, 0, 0, 0.7);
+  wheelSpin.add(spokeH);
+  const spokeV = box(0.04, 0.17, 0.03, 0x23252b, 0, -0.08, 0, 0.7);
+  wheelSpin.add(spokeV);
+  wheelTilt.add(wheelSpin);
+  const column = box(0.07, 0.07, 0.34, 0x17181c, 0, 0.74, 1.44, 0.8);
+  column.rotation.x = 0.5;
+  // Wheel and column live under one assembly so the whole thing
+  // hides outside the driver's view (a column floating on the nose
+  // would show in the chase views).
+  const wheelAssembly = new THREE.Group();
+  wheelAssembly.add(wheelTilt);
+  wheelAssembly.add(column);
+  wheelAssembly.visible = false;
+  group.add(wheelAssembly);
+
   group.userData.wheels = wheels;
   group.userData.brakeLights = brakeLights;
   group.userData.flame = flame;
+  group.userData.steeringWheel = wheelAssembly;
+  group.userData.steeringWheelSpin = wheelSpin;
   return group;
 }
 
@@ -177,6 +211,12 @@ export function poseCarMesh(group, state) {
   for (const w of wheels) {
     w.userData.spin.rotation.x = state.wheelSpin;
     if (w.userData.front) w.rotation.y = state.steerVisual * 0.42;
+  }
+  // The steering wheel turns with the same input, amplified to a
+  // readable angle: counter-clockwise (from the driver's seat) when
+  // the car turns left, matching the front wheels.
+  if (group.userData.steeringWheelSpin) {
+    group.userData.steeringWheelSpin.rotation.z = -state.steerVisual * 2.0;
   }
   const braking = state.lastInput && state.lastInput.brake > 0.08;
   for (const lamp of brakeLights) {

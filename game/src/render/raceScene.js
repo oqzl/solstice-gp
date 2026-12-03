@@ -264,6 +264,18 @@ export class RaceScene {
       );
       look = new THREE.Vector3(state.x + sinH * 30, state.y + 0.7, state.z + cosH * 30);
       this.cameraPos.copy(desired);
+    } else if (this.cameraMode === 3) {
+      // Driver's view: at the driver's head, the nose of the car
+      // dropping away below and the top half of the steering wheel
+      // in the bottom of the frame. Near-rigid so the wheel feels
+      // direct, with just enough smoothing to take the edge off.
+      desired = new THREE.Vector3(
+        state.x + sinH * 0.55,
+        state.y + 1.3,
+        state.z + cosH * 0.55,
+      );
+      look = new THREE.Vector3(state.x + sinH * 30, state.y + 0.55, state.z + cosH * 30);
+      this.cameraPos.lerp(desired, Math.min(1, dt * 22));
     } else {
       const back = this.cameraMode === 0 ? 9.6 : 6.4;
       const up = this.cameraMode === 0 ? 3.6 : 2.3;
