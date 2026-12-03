@@ -67,7 +67,9 @@ export function stepVehicle(state, input, dt, spline) {
   state.rpm = Math.min(state.rpm, spec.maxRpm * 1.02);
 
   const torque = spec.torqueAt(state.rpm) / spec.torqueAt(spec.maxRpm * 0.62);
-  let accel = input.throttle * (spec.engineForce / spec.mass) * Math.min(1.15, torque);
+  // The brake pedal wins over the throttle: holding both (easy to do
+  // on touch pedals) must still brake and reverse, never fight.
+  let accel = (input.brake > 0 ? 0 : input.throttle) * (spec.engineForce / spec.mass) * Math.min(1.15, torque);
   if (state.boosting > 0) {
     accel *= 1.18;
     state.boosting = Math.max(0, state.boosting - dt);
@@ -174,9 +176,13 @@ export function stepVehicle(state, input, dt, spline) {
     state.x -= frame.left.x * excess * sign;
     state.z -= frame.left.z * excess * sign;
     // Bounce off and push away from the rail so a wedged car does not
-    // sit grinding against it frame after frame.
+    // sit grinding against it frame after frame. Only forward motion
+    // is scrubbed: reversing away from the rail must stay free, or a
+    // wedged car can never back out.
     state.velLateral = -sign * (Math.abs(state.velLateral) * 0.25 + 0.9);
-    state.velForward *= Math.abs(state.velForward) < 2 ? 0.55 : 0.82;
+    if (state.velForward > 0) {
+      state.velForward *= state.velForward < 2 ? 0.55 : 0.82;
+    }
     state.railHit = 1;
   } else {
     state.railHit = Math.max(0, (state.railHit || 0) - dt * 3);
