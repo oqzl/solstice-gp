@@ -17,12 +17,22 @@ function box(w, h, d, color, x, y, z, roughness) {
 }
 
 function wheel(radius, width, x, y, z) {
+  // Three nested levels, one job each: the outer group steers
+  // (rotation.y), the middle group spins (rotation.x), and the
+  // cylinder itself is laid sideways (rotation.z). Setting spin and
+  // steer on the same mesh that carries the sideways rotation mixes
+  // the axes and the wheel tumbles instead of rolling.
+  const steer = new THREE.Group();
+  steer.position.set(x, y, z);
+  const spin = new THREE.Group();
   const geo = new THREE.CylinderGeometry(radius, radius, width, 14);
   const mesh = new THREE.Mesh(geo, mat(0x121316, 0.9, 0));
   mesh.rotation.z = Math.PI / 2;
-  mesh.position.set(x, y, z);
   mesh.castShadow = true;
-  return mesh;
+  spin.add(mesh);
+  steer.add(spin);
+  steer.userData.spin = spin;
+  return steer;
 }
 
 function buildGtCoupe(spec, paint, accent) {
@@ -165,7 +175,7 @@ export function poseCarMesh(group, state) {
   group.rotation.set(0, state.heading - state.driftAngle * 0.55, 0);
   const { wheels, brakeLights, flame } = group.userData;
   for (const w of wheels) {
-    w.rotation.x = state.wheelSpin;
+    w.userData.spin.rotation.x = state.wheelSpin;
     if (w.userData.front) w.rotation.y = state.steerVisual * 0.42;
   }
   const braking = state.lastInput && state.lastInput.brake > 0.08;

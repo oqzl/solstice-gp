@@ -78,19 +78,29 @@ export function stepVehicle(state, input, dt, spline) {
   const dragForce = spec.drag * state.velForward * Math.abs(state.velForward) * 0.0042;
   accel -= dragForce;
   accel -= state.velForward * 0.025; // rolling resistance
+  // Reverse rolls to a stop on its own: without this, letting go of
+  // the brake mid-reverse left the car rolling backwards for good.
+  // Proportional drag alone tails off too slowly, so a constant
+  // friction term joins in whenever the brake pedal is released.
+  if (state.velForward < 0) {
+    accel -= state.velForward * 0.55;
+    if (input.brake === 0) accel += 1.5;
+  }
   // Off-road drag: gravel bogs the car down, grass (the green beyond
   // the gravel) bogs it far more — but it always keeps crawling, so
   // leaving the road is a time loss, never a dead stop.
   const earlySurface = surfaceAt(spline, state);
   if (earlySurface === 'gravel') accel -= state.velForward * 0.3;
-  if (earlySurface === 'grass') accel -= state.velForward * 0.85;
+  if (earlySurface === 'grass') accel -= state.velForward * 0.7;
 
   if (input.brake > 0) {
     if (state.velForward > 0.4) {
-      accel -= input.brake * spec.brakeDecel;
+      // A handbrake drift slides more than it stops: full brake
+      // force while drifting anchored the car to a standstill.
+      accel -= input.brake * spec.brakeDecel * (state.drifting ? 0.45 : 1);
     } else {
-      accel -= input.brake * 3.2; // reverse crawl
-      if (state.velForward < -6) accel += 3.2;
+      accel -= input.brake * 4.6; // reverse crawl
+      if (state.velForward < -6) accel += 4.6;
     }
   }
   state.velForward += accel * dt;
@@ -183,12 +193,22 @@ export function stepVehicle(state, input, dt, spline) {
     state.x -= frame.left.x * excess * sign;
     state.z -= frame.left.z * excess * sign;
     // Bounce off and push away from the rail so a wedged car does not
-    // sit grinding against it frame after frame. Only forward motion
-    // is scrubbed: reversing away from the rail must stay free, or a
-    // wedged car can never back out.
+    // sit grinding against it frame after frame. Reversing away from
+    // the rail stays free, or a wedged car can never back out.
     state.velLateral = -sign * (Math.abs(state.velLateral) * 0.25 + 0.9);
-    if (state.velForward > 0) {
-      state.velForward *= state.velForward < 2 ? 0.55 : 0.82;
+    // Ease the nose toward the direction of travel along the rail,
+    // so a car that hits the wall slides along it and lines up again
+    // instead of staying wedged at an angle. Speed bleeds off (at a
+    // time-based rate) only while the nose still points into the
+    // rail; once lined up, the car slides along at speed.
+    const tangentHeading = Math.atan2(frame.tangent.x, frame.tangent.z)
+      + (state.velForward < -0.5 ? Math.PI : 0);
+    let headingGap = tangentHeading - state.heading;
+    while (headingGap > Math.PI) headingGap -= Math.PI * 2;
+    while (headingGap < -Math.PI) headingGap += Math.PI * 2;
+    state.heading += headingGap * (1 - Math.exp(-dt * 2.2));
+    if (state.velForward > 0 && Math.abs(headingGap) > 0.35) {
+      state.velForward *= Math.exp(-dt * 1.4);
     }
     state.railHit = 1;
   } else {
