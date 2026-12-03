@@ -300,7 +300,11 @@ export class RaceScene {
   // finish celebration the camera orbits the car instead.
   updateCamera(state, dt, orbiting = false) {
     const speedRatio = Math.abs(state.velForward) / state.spec.topSpeed;
-    const targetFov = computeSpeedFov(speedRatio, state.boosting > 0);
+    let targetFov = computeSpeedFov(speedRatio, state.boosting > 0);
+    // Portrait phones squeeze the horizontal field of view until
+    // the wheel fills the screen and the mirrors leave the frame.
+    // In driver view the lens opens up to compensate.
+    if (this.cameraMode === 3 && this.camera.aspect < 1) targetFov += 16;
     if (Math.abs(this.camera.fov - targetFov) > 0.05) {
       this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dt * 5);
       this.camera.updateProjectionMatrix();
@@ -332,10 +336,16 @@ export class RaceScene {
       // dropping away below and the top half of the steering wheel
       // in the bottom of the frame. Near-rigid so the wheel feels
       // direct, with just enough smoothing to take the edge off.
+      // On a portrait screen the head sits back, or the wheel —
+      // only half a metre ahead — looms over everything and the
+      // mirrors leave the frame. Sitting back is safe because the
+      // roof is not drawn in this view.
+      const portrait = this.camera.aspect < 1;
+      const back = portrait ? -0.3 : 0.55;
       desired = new THREE.Vector3(
-        state.x + sinH * 0.55,
-        state.y + 1.16,
-        state.z + cosH * 0.55,
+        state.x + sinH * back,
+        state.y + (portrait ? 1.24 : 1.16),
+        state.z + cosH * back,
       );
       look = new THREE.Vector3(state.x + sinH * 30, state.y + 0.3, state.z + cosH * 30);
       this.cameraPos.lerp(desired, Math.min(1, dt * 22));

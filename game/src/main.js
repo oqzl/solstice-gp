@@ -266,6 +266,43 @@ function showGarageRefresh() {
   audio.setMusic('garage');
 }
 
+// Behind the results panel the race never stops: the autopilot
+// takes the player's car and the whole field keeps circulating.
+// No input is read here — the panel's buttons are the only way out.
+function stepResultsDrive(dt) {
+  const { director, spline, playerState } = race;
+  let driver = race.demo ? race.demoDriver : race.resultsDriver;
+  if (!driver) {
+    driver = createDemoDriver(playerState.spec, spline, playerState.dist, playerState.lateral);
+    driver.state = playerState;
+    race.resultsDriver = driver;
+  }
+  const allStates = [playerState, ...race.rivals.map((r) => r.state)];
+  updateDemoDriver(driver, dt, spline, allStates);
+  const playerEntry = director.entry('player');
+  for (const rival of race.rivals) {
+    const rivalEntry = director.entry(rival.profile.name);
+    updateRival(rival, dt, spline, allStates, playerEntry.raceDist, rivalEntry.raceDist);
+    if (rival.state.stuckTime > 2.5) resetCarToTrack(rival.state, spline);
+  }
+  if (playerState.stuckTime > 3) resetCarToTrack(playerState, spline);
+  for (let i = 0; i < allStates.length; i += 1) {
+    for (let j = i + 1; j < allStates.length; j += 1) {
+      resolveCarCollision(allStates[i], allStates[j]);
+    }
+  }
+  race.effects.emitForCar('player', playerState, dt);
+  race.rivals.forEach((rival, i) => race.effects.emitForCar(`rival${i}`, rival.state, dt));
+  race.effects.update(dt);
+  if (race.ghostMesh) race.ghostMesh.visible = false;
+  poseCarMesh(race.playerMesh, playerState);
+  race.rivals.forEach((rival, i) => poseCarMesh(race.rivalMeshes[i], rival.state));
+  race.scene.updateCamera(playerState, dt, true);
+  const rpmRatio = (playerState.rpm - playerState.spec.idleRpm)
+    / (playerState.spec.maxRpm - playerState.spec.idleRpm);
+  audio.setEngine(rpmRatio, playerState.lastInput.throttle, Math.abs(playerState.velForward) / playerState.spec.topSpeed);
+}
+
 function showResults() {
   const rows = race.director.results().map((row) => ({
     ...row,
@@ -329,6 +366,10 @@ function loop(now) {
   if (!race || appState !== 'race' || paused) {
     if (appState === 'title' && titleShowcase) titleShowcase.tick(dt);
     if (appState === 'garage' && garagePreviews) garagePreviews.tick(dt);
+    // The results screen is a window, not a freeze: the field
+    // keeps circulating behind the panel, the player's car handed
+    // to the autopilot. Input goes nowhere; only the buttons work.
+    if (race && appState === 'results') stepResultsDrive(dt);
     if (race && (appState === 'race' || appState === 'results')) race.scene.render();
     return;
   }
@@ -471,6 +512,12 @@ function loop(now) {
   const finished = director.phase === 'finished';
   race.scene.updateCamera(playerState, dt, finished);
   race.playerMesh.userData.steeringWheel.visible = race.scene.cameraMode === 3;
+  // The driver sits UNDER the roof: in driver view the car's own
+  // roof/canopy is never drawn, so the ceiling can never appear
+  // in frame (the LM dome otherwise looms ahead of the camera).
+  for (const part of race.playerMesh.userData.roofParts || []) {
+    part.visible = race.scene.cameraMode !== 3;
+  }
   race.scene.render();
   hud.update({
     director,
@@ -686,6 +733,8 @@ function stageCockpit() {
     forceEntry(rival.profile.name, 2, spline.length + runDist - back);
   });
   race.playerMesh.userData.steeringWheel.visible = true;
+  // Match the in-game driver view: the roof is not drawn.
+  for (const part of race.playerMesh.userData.roofParts || []) part.visible = false;
   staging = (dt) => {
     stepVehicle(playerState, { throttle: 1, brake: 0, steer: 0, drift: false, boost: false }, dt, spline);
     race.rivals.forEach((rival) => {

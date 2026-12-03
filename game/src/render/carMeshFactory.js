@@ -39,7 +39,9 @@ function buildGtCoupe(spec, paint, accent) {
   const g = new THREE.Group();
   g.add(box(1.86, 0.34, 4.3, paint, 0, 0.42, 0)); // lower body
   g.add(box(1.7, 0.3, 2.1, paint, 0, 0.72, -0.25)); // cabin deck
-  g.add(box(1.5, 0.26, 1.15, accent, 0, 0.92, -0.3, 0.2)); // glasshouse
+  const glasshouse = box(1.5, 0.26, 1.15, accent, 0, 0.92, -0.3, 0.2);
+  glasshouse.userData.roofPart = true; // hidden in driver view: the camera sits under it
+  g.add(glasshouse);
   g.add(box(1.98, 0.1, 0.5, accent, 0, 0.5, 2.05)); // front splitter lip
   g.add(box(2.0, 0.08, 0.42, accent, 0, 1.06, -2.02)); // GT wing blade
   g.add(box(0.09, 0.34, 0.3, accent, -0.8, 0.86, -2.0));
@@ -70,8 +72,12 @@ function buildWedgeHatch(spec, paint, accent) {
   const nose = box(1.78, 0.24, 1.1, paint, 0, 0.34, 1.85);
   nose.rotation.x = 0.16;
   g.add(nose);
-  g.add(box(1.55, 0.3, 1.5, accent, 0, 0.86, -0.55, 0.2)); // glass wedge
-  g.add(box(0.8, 0.16, 0.6, accent, 0, 1.06, 0.45)); // roof scoop
+  const glassWedge = box(1.55, 0.3, 1.5, accent, 0, 0.86, -0.55, 0.2);
+  glassWedge.userData.roofPart = true;
+  g.add(glassWedge);
+  const scoop = box(0.8, 0.16, 0.6, accent, 0, 1.06, 0.45);
+  scoop.userData.roofPart = true;
+  g.add(scoop);
   g.add(box(1.84, 0.07, 0.34, accent, 0, 0.94, -2.0)); // hatch spoiler
   for (let i = 0; i < 4; i += 1) {
     const fog = new THREE.Mesh(
@@ -92,6 +98,7 @@ function buildLmPrototype(spec, paint, accent) {
   canopy.scale.set(0.95, 0.5, 1.7);
   canopy.position.set(0, 0.58, 0.35);
   canopy.castShadow = true;
+  canopy.userData.roofPart = true; // the dome is the ceiling from the driver's seat
   g.add(canopy);
   const fin = box(0.07, 0.55, 1.5, accent, 0, 0.82, -1.15);
   g.add(fin); // shark fin
@@ -115,6 +122,7 @@ export function buildCarMesh(spec) {
   const accent = spec.accent;
   const body = BUILDERS[spec.silhouette](spec, paint, accent);
   group.add(body);
+  group.userData.roofParts = body.children.filter((c) => c.userData.roofPart);
 
   // Wheels: exposed on the formula car, tucked on the others — in both
   // cases separate meshes so they can spin and the fronts can steer.
@@ -207,6 +215,9 @@ export function buildCarMesh(spec) {
       const disc = roundel(deco.roof[2]);
       disc.rotation.x = -Math.PI / 2;
       disc.position.set(0, deco.roof[0], deco.roof[1]);
+      // The LM disc sits on the nose, in plain sight from the seat;
+      // the others sit on the roof and hide with it in driver view.
+      if (spec.silhouette !== 'lm') group.userData.roofParts.push(disc);
       group.add(disc);
     }
     if (deco.wing) {
