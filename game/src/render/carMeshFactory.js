@@ -35,10 +35,41 @@ function wheel(radius, width, x, y, z) {
   return steer;
 }
 
+const TRIM = 0x2b2d33; // cockpit interior trim (lit enough to read as a surface)
+const SEAT = 0x33363d; // seat shell
+
+// Interior pieces sit in the body's own shadow, where the
+// standard material drops to black no matter the albedo. A
+// small emissive lift keeps them reading as dark surfaces.
+function tub(w, h, d, x, y, z) {
+  const mesh = box(w, h, d, TRIM, x, y, z, 0.9);
+  mesh.material.emissive = new THREE.Color(0x141519);
+  return mesh;
+}
+
 function buildGtCoupe(spec, paint, accent) {
   const g = new THREE.Group();
   g.add(box(1.86, 0.34, 4.3, paint, 0, 0.42, 0)); // lower body
-  g.add(box(1.7, 0.3, 2.1, paint, 0, 0.72, -0.25)); // cabin deck
+  // The cabin deck is built AROUND a cockpit opening (x ±0.45,
+  // z -0.85..0.62) instead of as one solid slab: from the
+  // driver's seat the old slab filled the whole lower frame and
+  // buried the steering wheel. Inside the opening: floor, seat
+  // and a dashboard panel.
+  g.add(box(0.4, 0.3, 2.1, paint, -0.65, 0.72, -0.25)); // deck sides
+  g.add(box(0.4, 0.3, 2.1, paint, 0.65, 0.72, -0.25));
+  g.add(box(0.9, 0.3, 0.18, paint, 0, 0.72, 0.71)); // dash block
+  g.add(box(0.9, 0.3, 0.45, paint, 0, 0.72, -1.075)); // rear deck
+  // The dash face is a sloped panel, not a vertical wall: a
+  // vertical face turned away from the sun renders as a black
+  // void, a sloped one catches the sky.
+  const gtDash = tub(0.88, 0.3, 0.03, 0, 0.75, 0.6);
+  gtDash.rotation.x = -0.5;
+  g.add(gtDash);
+  g.add(tub(0.9, 0.03, 1.47, 0, 0.6, -0.115)); // cockpit floor
+  g.add(box(0.52, 0.1, 0.5, SEAT, 0, 0.66, -0.45)); // seat cushion
+  const seatBack = box(0.52, 0.34, 0.1, SEAT, 0, 0.85, -0.7);
+  seatBack.rotation.x = -0.12;
+  g.add(seatBack);
   const glasshouse = box(1.5, 0.26, 1.15, accent, 0, 0.92, -0.3, 0.2);
   glasshouse.userData.roofPart = true; // hidden in driver view: the camera sits under it
   g.add(glasshouse);
@@ -61,14 +92,32 @@ function buildOpenWheel(spec, paint, accent) {
   g.add(box(0.08, 0.4, 0.3, accent, 0.55, 0.74, -1.95));
   g.add(box(0.9, 0.42, 1.5, paint, 0, 0.62, -0.9)); // sidepod mass
   g.add(box(0.7, 0.3, 0.7, accent, 0, 0.86, -0.35, 0.2)); // cockpit rim
+  // The driver, visible in every outside view: torso in the
+  // cockpit and a helmet above the rim line.
+  g.add(box(0.44, 0.42, 0.24, TRIM, 0, 0.95, -0.55)); // torso
+  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.16, 14, 10), mat(0xf2f4f6, 0.35, 0.1));
+  helmet.position.set(0, 1.24, -0.55);
+  helmet.castShadow = true;
+  g.add(helmet);
+  g.add(box(0.24, 0.05, 0.02, 0x17181c, 0, 1.24, -0.4)); // visor
   return g;
 }
 
 function buildWedgeHatch(spec, paint, accent) {
   const g = new THREE.Group();
-  const body = box(1.8, 0.52, 4.0, paint, 0, 0.5, 0);
-  body.geometry.translate(0, 0, 0);
-  g.add(body);
+  // The body slab is built in sections around a cockpit opening
+  // (x ±0.44, z -0.85..0.65) — as one solid slab it filled the
+  // driver's whole lower frame. Floor, seat and dash inside.
+  g.add(box(1.8, 0.52, 1.35, paint, 0, 0.5, 1.325)); // front section
+  g.add(box(1.8, 0.52, 1.15, paint, 0, 0.5, -1.425)); // rear section
+  g.add(box(0.46, 0.52, 1.5, paint, -0.67, 0.5, -0.1)); // sides
+  g.add(box(0.46, 0.52, 1.5, paint, 0.67, 0.5, -0.1));
+  g.add(tub(0.88, 0.03, 1.5, 0, 0.765, -0.1)); // cockpit floor
+  const wedgeDash = tub(0.88, 0.2, 0.03, 0, 0.8, 0.6);
+  wedgeDash.rotation.x = -0.5; // sloped, catches the sky (see GT)
+  g.add(wedgeDash);
+  g.add(box(0.52, 0.1, 0.5, SEAT, 0, 0.83, -0.45)); // seat cushion
+  g.add(box(0.52, 0.22, 0.1, SEAT, 0, 0.89, -0.72)); // seat back
   const nose = box(1.78, 0.24, 1.1, paint, 0, 0.34, 1.85);
   nose.rotation.x = 0.16;
   g.add(nose);
@@ -93,7 +142,20 @@ function buildWedgeHatch(spec, paint, accent) {
 
 function buildLmPrototype(spec, paint, accent) {
   const g = new THREE.Group();
-  g.add(box(1.9, 0.3, 4.5, paint, 0, 0.36, 0)); // low slab body
+  // The low slab is built in sections around a cockpit opening
+  // (x ±0.46, z -0.70..0.75) under the canopy, with floor, seat
+  // and a low dash inside — as one solid slab it was a tabletop
+  // under the driver's eyes.
+  g.add(box(1.9, 0.3, 1.5, paint, 0, 0.36, 1.5)); // front section
+  g.add(box(1.9, 0.3, 1.55, paint, 0, 0.36, -1.475)); // rear section
+  g.add(box(0.49, 0.3, 1.45, paint, -0.705, 0.36, 0.025)); // sides
+  g.add(box(0.49, 0.3, 1.45, paint, 0.705, 0.36, 0.025));
+  g.add(tub(0.92, 0.03, 1.45, 0, 0.515, 0.025)); // cockpit floor
+  const lmDash = tub(0.92, 0.16, 0.03, 0, 0.6, 0.7);
+  lmDash.rotation.x = -0.5; // sloped, catches the sky (see GT)
+  g.add(lmDash);
+  g.add(box(0.54, 0.09, 0.48, SEAT, 0, 0.575, -0.38)); // seat cushion
+  g.add(box(0.54, 0.2, 0.1, SEAT, 0, 0.66, -0.62)); // seat back
   const canopy = new THREE.Mesh(new THREE.SphereGeometry(0.78, 16, 12), mat(accent, 0.15, 0.4));
   canopy.scale.set(0.95, 0.5, 1.7);
   canopy.position.set(0, 0.58, 0.35);
@@ -242,31 +304,36 @@ export function buildCarMesh(spec) {
   // the cockpit camera. Hidden in every other view — it is posed
   // (turning with the steering) but only the player car's is ever
   // switched on, by the main loop when the driver camera is active.
-  // The hub sits a fixed drop below the driver's eye line for
-  // this silhouette, so the rim's top arc stays under the sight
-  // line and the column lands on the bodywork ahead.
-  const hubY = { gt: 0.72, open: 0.72, wedge: 0.8, lm: 0.66 }[spec.silhouette]
-    ?? (spec.eyeY - 0.26);
+  // The hub sits ahead of the dashboard in this silhouette's
+  // cockpit, a fixed drop below the driver's eye line, so the
+  // rim's top arc stays under the sight line and the column
+  // lands on the dash.
+  const WHEEL = {
+    gt: { y: 0.8, z: 1.1 },
+    open: { y: 0.72, z: 1.18 },
+    wedge: { y: 0.84, z: 1.07 },
+    lm: { y: 0.72, z: 1.1 },
+  }[spec.silhouette] ?? { y: spec.eyeY - 0.26, z: 1.18 };
   const wheelTilt = new THREE.Group();
-  wheelTilt.position.set(0, hubY, 1.06);
+  wheelTilt.position.set(0, WHEEL.y, WHEEL.z);
   wheelTilt.rotation.x = -0.3;
   const wheelSpin = new THREE.Group();
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.03, 10, 24), mat(0x17181c, 0.85, 0.05));
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.024, 10, 24), mat(0x17181c, 0.85, 0.05));
   rim.castShadow = true;
   wheelSpin.add(rim);
-  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 12), mat(0x23252b, 0.7, 0.1));
+  const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.048, 0.048, 0.05, 12), mat(0x23252b, 0.7, 0.1));
   hub.rotation.x = Math.PI / 2;
   wheelSpin.add(hub);
   // T-spokes: one bar across, one short bar dropping to the rim.
-  const spokeH = box(0.32, 0.04, 0.03, 0x23252b, 0, 0, 0, 0.7);
+  const spokeH = box(0.27, 0.035, 0.028, 0x23252b, 0, 0, 0, 0.7);
   wheelSpin.add(spokeH);
-  const spokeV = box(0.04, 0.17, 0.03, 0x23252b, 0, -0.08, 0, 0.7);
+  const spokeV = box(0.035, 0.14, 0.028, 0x23252b, 0, -0.065, 0, 0.7);
   wheelSpin.add(spokeV);
   wheelTilt.add(wheelSpin);
   // The column runs from the hub down-forward and lands on the
   // front deck, so the wheel is carried by the car.
-  const column = box(0.07, 0.07, 0.34, 0x17181c, 0, hubY - 0.1, 1.2, 0.8);
-  column.rotation.x = 0.6;
+  const column = box(0.045, 0.045, 0.36, 0x17181c, 0, WHEEL.y - 0.05, WHEEL.z - 0.18, 0.8);
+  column.rotation.x = 0.42;
   // Side mirrors for the driver's view: a housing on a stalk at
   // each side of the cockpit, with a live mirror face. The faces
   // are plain planes here — the scene swaps in render-target
@@ -274,12 +341,17 @@ export function buildCarMesh(spec) {
   // what they show is the world behind, geometrically true.
   const mirrorFaces = [];
   const mirrorGroups = [];
+  // Mirrors sit on stalks at the front corners of the bodywork,
+  // ahead of the cockpit: at the dash corners they fall outside
+  // the camera's field of view entirely, ahead they stay in
+  // frame at the edges (fender mirrors, like classic racers).
+  const mirrorZ = { gt: 1.05, open: 1.12, wedge: 1.0, lm: 1.05 }[spec.silhouette] ?? 1.12;
   for (const side of [-1, 1]) {
     const mirrorGroup = new THREE.Group();
-    mirrorGroup.position.set(side * 0.66, spec.eyeY - 0.04, 1.12);
+    mirrorGroup.position.set(side * 0.66, spec.eyeY - 0.04, mirrorZ);
     mirrorGroup.rotation.y = side * -0.32;
-    const stalk = box(0.16, 0.03, 0.03, 0x17181c, side * -0.08, -0.045, -0.01, 0.7);
-    stalk.rotation.z = side * -0.5;
+    const stalk = box(0.2, 0.03, 0.03, 0x17181c, side * -0.09, -0.1, -0.01, 0.7);
+    stalk.rotation.z = side * -0.7;
     mirrorGroup.add(stalk);
     const housing = box(0.23, 0.115, 0.03, 0x17181c, 0, 0, 0, 0.85);
     mirrorGroup.add(housing);

@@ -345,7 +345,7 @@ export class RaceScene {
       // under the roof) and opens the lens (above).
       const portrait = this.camera.aspect < 1;
       const back = portrait ? 0.3 : 0.55;
-      const eyeY = (state.spec.eyeY ?? 1.16) + (portrait ? 0.06 : 0);
+      const eyeY = (state.spec.eyeY ?? 1.16) + (portrait ? 0.03 : 0);
       desired = new THREE.Vector3(
         state.x + sinH * back,
         state.y + eyeY,
