@@ -9,8 +9,8 @@ import * as THREE from 'three';
 // further under boost. speedRatio is 0..1 of the car's top speed.
 export function computeSpeedFov(speedRatio, boosting) {
   const base = 62;
-  const stretch = Math.min(1, Math.max(0, speedRatio)) * 13;
-  return base + stretch + (boosting ? 5 : 0);
+  const stretch = Math.min(1, Math.max(0, speedRatio)) * 18;
+  return base + stretch + (boosting ? 7 : 0);
 }
 
 export function computeCameraShake(railHit, contactHit, offRoad, speed) {
@@ -70,6 +70,7 @@ export class VisualEffects {
     this.skidMesh.renderOrder = 1;
     scene.add(this.skidMesh);
     this.lastSkid = new Map();
+    this.brakeDist = new Map();
 
     // Particles: one Points cloud, per-particle life in a side table.
     this.particlePositions = new Float32Array(MAX_PARTICLES * 3);
@@ -122,6 +123,8 @@ export class VisualEffects {
   clearSkid(carId) {
     this.lastSkid.delete(`${carId}L`);
     this.lastSkid.delete(`${carId}R`);
+    this.lastSkid.delete(`${carId}FL`);
+    this.lastSkid.delete(`${carId}FR`);
   }
 
   spawnParticle(x, y, z, vx, vy, vz, life, color) {
@@ -135,13 +138,22 @@ export class VisualEffects {
   }
 
   // Per-frame emitters driven by each car's physics state.
-  emitForCar(carId, state) {
+  emitForCar(carId, state, dt = 0) {
     const sinH = Math.sin(state.heading);
     const cosH = Math.cos(state.heading);
     const rearX = state.x - sinH * 1.5;
     const rearZ = state.z - cosH * 1.5;
+    const speed = Math.abs(state.velForward);
     const sliding = Math.abs(state.velLateral) > 2.2 || state.drifting;
-    if (sliding && Math.abs(state.velForward) > 6) {
+    // Tyre marks are rubber laid under load. Sliding lays them at
+    // once. Braking lays them once it has gone on long enough: a
+    // hard brake held over more than a few metres paints all four
+    // tyres in a straight line; a dab of brake paints nothing.
+    const hardBrake = state.lastInput && state.lastInput.brake > 0.8 && speed > 12;
+    const braked = hardBrake ? (this.brakeDist.get(carId) || 0) + speed * dt : 0;
+    this.brakeDist.set(carId, braked);
+    const brakingMarks = braked > 4;
+    if ((sliding && speed > 6) || brakingMarks) {
       // Both rear tyres lay a ribbon. The lateral axis is the car's
       // right vector; the rear axle sits 1.42 m behind the centre.
       const spread = state.spec.silhouette === 'open' ? 0.98 : 0.86;
@@ -153,7 +165,18 @@ export class VisualEffects {
         axleX - latX * spread, state.y + 0.03, axleZ - latZ * spread, latX, latZ);
       this.addSkidSegment(`${carId}R`,
         axleX + latX * spread, state.y + 0.03, axleZ + latZ * spread, latX, latZ);
-      if (Math.random() < 0.65) {
+      if (brakingMarks) {
+        const frontX = state.x + sinH * 1.42;
+        const frontZ = state.z + cosH * 1.42;
+        this.addSkidSegment(`${carId}FL`,
+          frontX - latX * spread, state.y + 0.03, frontZ - latZ * spread, latX, latZ);
+        this.addSkidSegment(`${carId}FR`,
+          frontX + latX * spread, state.y + 0.03, frontZ + latZ * spread, latX, latZ);
+      } else {
+        this.lastSkid.delete(`${carId}FL`);
+        this.lastSkid.delete(`${carId}FR`);
+      }
+      if (sliding && Math.random() < 0.65) {
         this.spawnParticle(
           rearX, state.y + 0.25, rearZ,
           (Math.random() - 0.5) * 1.4, 1 + Math.random() * 1.4, (Math.random() - 0.5) * 1.4,

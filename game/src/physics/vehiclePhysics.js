@@ -7,6 +7,7 @@
 
 import { SURFACE_GRIP } from '../config/trackSpecs.js';
 import { bestGearForSpeed, engineRpmForSpeed } from '../config/carSpecs.js';
+import { TUNING } from '../config/tuning.js';
 
 export function createVehicleState(spec, spline, startDistance, lateralOffset) {
   const frame = spline.frameAtDistance(startDistance);
@@ -249,11 +250,12 @@ export function detectSlipstream(state, others) {
 
 // Soft circle collision between two cars: separate along the contact
 // normal and trade a little forward speed for a spark-worthy jolt.
+// Strictness is a taste call, so the numbers live in config/tuning.js.
 export function resolveCarCollision(a, b) {
   const dx = b.x - a.x;
   const dz = b.z - a.z;
   const distSq = dx * dx + dz * dz;
-  const minDist = 2.1;
+  const minDist = TUNING.contactDistance;
   if (distSq > minDist * minDist || distSq === 0) return false;
   const dist = Math.sqrt(distSq);
   const nx = dx / dist;
@@ -268,11 +270,11 @@ export function resolveCarCollision(a, b) {
   for (const [car, sign] of [[a, -1], [b, 1]]) {
     const sinH = Math.sin(car.heading);
     const cosH = Math.cos(car.heading);
-    let vx = sinH * car.velForward + cosH * car.velLateral + nx * sign * 1.1;
-    let vz = cosH * car.velForward - sinH * car.velLateral + nz * sign * 1.1;
+    let vx = sinH * car.velForward + cosH * car.velLateral + nx * sign * TUNING.contactShove;
+    let vz = cosH * car.velForward - sinH * car.velLateral + nz * sign * TUNING.contactShove;
     car.velForward = sinH * vx + cosH * vz;
     car.velLateral = cosH * vx - sinH * vz;
-    car.velForward *= 0.97;
+    car.velForward *= TUNING.contactSpeedKeep;
   }
   a.contactHit = 1;
   b.contactHit = 1;

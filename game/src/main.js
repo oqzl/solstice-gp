@@ -440,8 +440,8 @@ function loop(now) {
   }
 
   // Effects, audio, camera, HUD.
-  race.effects.emitForCar('player', playerState);
-  race.rivals.forEach((rival, i) => race.effects.emitForCar(`rival${i}`, rival.state));
+  race.effects.emitForCar('player', playerState, dt);
+  race.rivals.forEach((rival, i) => race.effects.emitForCar(`rival${i}`, rival.state, dt));
   race.effects.update(dt);
   if (playerState.slipstream) race.streaks.showFor(playerState);
   else race.streaks.hide();
@@ -588,7 +588,7 @@ function stageCover() {
       race.rivals.forEach((rival) => {
         stepVehicle(rival.state, { throttle: 0.8, brake: 0, steer: 0.3, drift: false, boost: false }, dt, spline);
       });
-      race.effects.emitForCar('player', playerState);
+      race.effects.emitForCar('player', playerState, dt);
       race.effects.update(dt);
     }
     poseCarMesh(race.playerMesh, playerState);
@@ -609,7 +609,7 @@ function stageGrid() {
   hud.banner('PERFECT START!');
   playerState.boosting = 0.8;
   staging = (dt) => {
-    race.effects.emitForCar('player', playerState);
+    race.effects.emitForCar('player', playerState, dt);
     race.effects.update(dt);
     poseCarMesh(race.playerMesh, playerState);
     race.rivals.forEach((rival, i) => poseCarMesh(race.rivalMeshes[i], rival.state));

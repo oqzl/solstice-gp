@@ -277,8 +277,11 @@ export class RaceScene {
       look = new THREE.Vector3(state.x + sinH * 30, state.y + 0.55, state.z + cosH * 30);
       this.cameraPos.lerp(desired, Math.min(1, dt * 22));
     } else {
-      const back = this.cameraMode === 0 ? 9.6 : 6.4;
-      const up = this.cameraMode === 0 ? 3.6 : 2.3;
+      // Chase views sit a little lower and closer as speed builds,
+      // so the ground rushes faster past the edges of the frame.
+      const speedPull = Math.min(1, Math.abs(state.velForward) / state.spec.topSpeed);
+      const back = (this.cameraMode === 0 ? 9.6 : 6.4) - speedPull * 0.7;
+      const up = (this.cameraMode === 0 ? 3.6 : 2.3) - speedPull * 0.4;
       desired = new THREE.Vector3(
         state.x - sinH * back,
         state.y + up,

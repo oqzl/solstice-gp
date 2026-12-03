@@ -93,8 +93,8 @@ export class EngineAudio {
     this.engineOscB.frequency.setTargetAtTime(freq * 0.5 + 3, t, 0.03);
     this.engineFilter.frequency.setTargetAtTime(360 + rpmRatio * 2100 + throttle * 500, t, 0.05);
     this.engineGain.gain.setTargetAtTime(0.05 + throttle * 0.075 + speedRatio * 0.03, t, 0.06);
-    this.windGain.gain.setTargetAtTime(speedRatio * speedRatio * 0.11, t, 0.09);
-    this.windFilter.frequency.setTargetAtTime(320 + speedRatio * 700, t, 0.09);
+    this.windGain.gain.setTargetAtTime(speedRatio * speedRatio * 0.17, t, 0.09);
+    this.windFilter.frequency.setTargetAtTime(320 + speedRatio * 900, t, 0.09);
   }
 
   setSkid(amount, drifting = false) {
