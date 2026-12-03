@@ -304,10 +304,22 @@ function raceDistOf(director, id, state) {
 }
 
 let lastStamp = performance.now();
+let lastStageW = 0;
+let lastStageH = 0;
 function loop(now) {
   requestAnimationFrame(loop);
   let dt = Math.min(0.05, (now - lastStamp) / 1000);
   lastStamp = now;
+  // Phone browsers resize the web view as their toolbars come and
+  // go, and the resize event does not always reach the page — a
+  // canvas left at its first-measured height leaves the bottom of
+  // the screen black and cuts the steering wheel out of the driver
+  // view. Refit whenever the stage's size has actually changed.
+  if (race && (stage.clientWidth !== lastStageW || stage.clientHeight !== lastStageH)) {
+    lastStageW = stage.clientWidth;
+    lastStageH = stage.clientHeight;
+    race.scene.resize(stage);
+  }
   if (staging) {
     staging(dt);
     race.scene.render();
@@ -503,6 +515,7 @@ function loop(now) {
       race.camBefore = race.scene.cameraMode;
       race.scene.cameraMode = 3;
       race.autoCockpit = true;
+      hud.banner('DRIVER VIEW');
     } else if (race.autoCockpit && (standingNow.position !== 1 || gapM < 22)) {
       race.scene.cameraMode = race.camBefore != null ? race.camBefore : 0;
       race.autoCockpit = false;
@@ -741,6 +754,11 @@ document.getElementById('btnQuit').addEventListener('click', () => {
 addEventListener('resize', () => {
   if (race) race.scene.resize(stage);
 });
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', () => {
+    if (race) race.scene.resize(stage);
+  });
+}
 
 hud.showScreen('screenTitle');
 const titleShowcase = new TitleShowcase();

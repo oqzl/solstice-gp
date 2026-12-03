@@ -232,10 +232,10 @@ export function buildCarMesh(spec) {
   // (turning with the steering) but only the player car's is ever
   // switched on, by the main loop when the driver camera is active.
   const wheelTilt = new THREE.Group();
-  wheelTilt.position.set(0, 0.82, 1.3);
+  wheelTilt.position.set(0, 0.88, 1.18);
   wheelTilt.rotation.x = -0.3;
   const wheelSpin = new THREE.Group();
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.18, 0.027, 10, 24), mat(0x17181c, 0.85, 0.05));
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.03, 10, 24), mat(0x17181c, 0.85, 0.05));
   rim.castShadow = true;
   wheelSpin.add(rim);
   const hub = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.055, 0.05, 12), mat(0x23252b, 0.7, 0.1));
@@ -247,7 +247,7 @@ export function buildCarMesh(spec) {
   const spokeV = box(0.04, 0.17, 0.03, 0x23252b, 0, -0.08, 0, 0.7);
   wheelSpin.add(spokeV);
   wheelTilt.add(wheelSpin);
-  const column = box(0.07, 0.07, 0.34, 0x17181c, 0, 0.74, 1.44, 0.8);
+  const column = box(0.07, 0.07, 0.34, 0x17181c, 0, 0.78, 1.34, 0.8);
   column.rotation.x = 0.5;
   // Wheel and column live under one assembly so the whole thing
   // hides outside the driver's view (a column floating on the nose

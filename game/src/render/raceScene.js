@@ -172,10 +172,68 @@ function buildDocksScenery(scene, spline) {
   }
 }
 
+function buildCanyonScenery(scene, spline) {
+  // The landmark: a natural rock arch straddling the road at ~45%,
+  // two sandstone pillars and a lintel the lap dives under.
+  const archBase = pointOnLap(spline, 0.45, 0);
+  for (const side of [-1, 1]) {
+    const p = pointOnLap(spline, 0.45, side * 11.5);
+    const pillar = box(4.2, 11, 4.2, 0x9a5f38, p.x, p.y + 5.5, p.z, p.yaw);
+    scene.add(pillar);
+  }
+  const lintel = box(27, 3.4, 5, 0x8a5636, archBase.x, archBase.y + 12.2, archBase.z, archBase.yaw);
+  scene.add(lintel);
+  // Mesas on the horizon: flat-topped, banded sandstone.
+  for (let i = 0; i < 7; i += 1) {
+    const ratio = (i * 0.29 + 0.08) % 1;
+    const side = i % 2 === 0 ? 1 : -1;
+    const p = pointOnLap(spline, ratio, side * (85 + (i % 3) * 45));
+    const mesa = new THREE.Mesh(
+      new THREE.CylinderGeometry(16 + (i % 3) * 7, 24 + (i % 3) * 9, 17 + (i % 4) * 5, 9),
+      new THREE.MeshStandardMaterial({ color: i % 2 ? 0xa0663a : 0x96603a, roughness: 1 }),
+    );
+    mesa.position.set(p.x, p.y + 6, p.z);
+    scene.add(mesa);
+    const cap = new THREE.Mesh(
+      new THREE.CylinderGeometry(17 + (i % 3) * 7, 17 + (i % 3) * 7, 2.4, 9),
+      new THREE.MeshStandardMaterial({ color: 0xb57a44, roughness: 1 }),
+    );
+    cap.position.set(p.x, p.y + 15.5 + (i % 4) * 2.5, p.z);
+    scene.add(cap);
+  }
+  // Scattered rocks and saguaro cacti around the lap.
+  for (let i = 0; i < 40; i += 1) {
+    const ratio = (i * 0.618 + 0.13) % 1;
+    const side = i % 2 === 0 ? 1 : -1;
+    const p = pointOnLap(spline, ratio, side * (16 + (i % 5) * 4.5));
+    if (i % 3 === 0) {
+      const cactus = box(0.7, 3.6 + (i % 3), 0.7, 0x3e6e35, p.x, p.y + 2, p.z);
+      scene.add(cactus);
+      const arm = box(0.5, 1.6, 0.5, 0x3e6e35, p.x + 0.75, p.y + 2.6, p.z);
+      scene.add(arm);
+      const armTop = box(1.1, 0.5, 0.5, 0x3e6e35, p.x + 0.45, p.y + 3.3, p.z);
+      scene.add(armTop);
+    } else {
+      const rock = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(1.4 + (i % 4) * 0.8),
+        new THREE.MeshStandardMaterial({ color: i % 2 ? 0xa5713f : 0x8f5c33, roughness: 1 }),
+      );
+      rock.position.set(p.x, p.y + 0.9, p.z);
+      rock.rotation.y = i * 1.3;
+      scene.add(rock);
+    }
+  }
+  // Grandstand by the finish line, sandstone to match.
+  const gs = pointOnLap(spline, 0.02, 24);
+  scene.add(box(30, 6, 5, 0xd8c2a0, gs.x, gs.y + 3, gs.z, gs.yaw));
+  scene.add(box(32, 0.5, 7, 0xb03024, gs.x, gs.y + 6.6, gs.z, gs.yaw));
+}
+
 const SCENERY_BUILDERS = {
   coast: buildCoastScenery,
   pass: buildPassScenery,
   docks: buildDocksScenery,
+  canyon: buildCanyonScenery,
 };
 
 export class RaceScene {
@@ -216,7 +274,7 @@ export class RaceScene {
     const ground = new THREE.Mesh(
       new THREE.PlaneGeometry(1700, 1700),
       new THREE.MeshStandardMaterial({
-        color: trackSpec.theme === 'coast' ? 0x77a75a : trackSpec.theme === 'pass' ? 0x5d6e46 : 0x232830,
+        color: trackSpec.theme === 'coast' ? 0x77a75a : trackSpec.theme === 'pass' ? 0x5d6e46 : trackSpec.theme === 'canyon' ? 0xbf8752 : 0x232830,
         roughness: 1,
       }),
     );

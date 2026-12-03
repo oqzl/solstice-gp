@@ -72,6 +72,26 @@ export const TRACK_SPECS = [
     sunAngle: [0.3, 0.55, -0.6],
     scenery: 'docks',
   },
+  {
+    id: 'amber-canyon',
+    name: 'Amber Canyon',
+    subtitle: 'Desert canyon · sunset run',
+    theme: 'canyon',
+    roadHalfWidth: 7.4,
+    points: [
+      [0, -165], [75, -160], [135, -128], [158, -72], [128, -30],
+      [138, 28], [105, 72], [120, 116], [66, 152], [8, 138],
+      [-30, 158], [-78, 132], [-88, 84], [-126, 54], [-168, 70],
+      [-176, 22], [-146, -30], [-158, -84], [-112, -128], [-55, -152],
+    ],
+    heights: [
+      2, 2, 3, 4, 5, 4, 3, 2, 3, 4,
+      5, 6, 5, 4, 3, 2, 2, 3, 3, 2,
+    ],
+    sky: { top: 0x4a2a6e, horizon: 0xff9a3c, fog: 0xe89058, sun: 0xffc98a },
+    sunAngle: [-0.7, 0.28, 0.45],
+    scenery: 'canyon',
+  },
 ];
 
 export function trackSpecById(id) {

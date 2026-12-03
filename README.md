@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/best-racing-game-20261202-2000/oqzl/solstice-gp/rank.svg)](https://make.fun/bounty/best-racing-game-20261202-2000/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000)
 [![reward](https://make.fun/badge/best-racing-game-20261202-2000/oqzl/solstice-gp/reward.svg)](https://make.fun/bounty/best-racing-game-20261202-2000?utm_source=github&utm_medium=readme&utm_campaign=best-racing-game-20261202-2000)
 
-A solstice-day arcade racer built from scratch for the make.fun "Make the best racing game" bounty. Four machines, three circuits, five rival drivers, and a showcase autopilot that drives the racing line properly — out-in-out, hairpin drifts, boost on the exits — with every input lit live on the on-screen controls.
+A solstice-day arcade racer built from scratch for the make.fun "Make the best racing game" bounty. Four machines, four circuits, five rival drivers, and a showcase autopilot that drives the racing line properly — out-in-out, hairpin drifts, boost on the exits — with every input lit live on the on-screen controls.
 
 ## Play it
 
