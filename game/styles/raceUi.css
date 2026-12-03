@@ -59,7 +59,7 @@ body:not(.touch) #touchControls { display: none !important; }
 /* On touch the speed cluster moves to the top-right so the pedals
    own the bottom-right corner. */
 body.touch .hudBottomRight { top: 56px; bottom: auto; }
-body.touch #hudBanner { top: 23%; }
+
 body.touch .hudBottomLeft { bottom: 100px; }
 body.touch #hudHint { display: block; font-size: 11.5px; max-width: 62vw; }
 @media (max-width: 620px) {
@@ -90,12 +90,23 @@ body.touch #hudHint { display: block; font-size: 11.5px; max-width: 62vw; }
 #hudClock { font-size: 25px; font-weight: 800; font-variant-numeric: tabular-nums; text-shadow: 0 2px 8px rgba(0,0,0,0.7); }
 #hudGap { font-size: 14px; font-weight: 600; opacity: 0.9; font-variant-numeric: tabular-nums; text-shadow: 0 1px 5px rgba(0,0,0,0.7); }
 #hudBanner {
-  margin-top: 6px;
-  font-size: 34px;
+  /* Lap and event announcements live in the middle of the screen:
+     up in the HUD stack they collided with the clock and position
+     readouts and were easy to miss. */
+  position: fixed;
+  left: 50%;
+  top: 42%;
+  transform: translate(-50%, -50%);
+  width: max-content;
+  max-width: 92vw;
+  text-align: center;
+  font-size: 40px;
   font-weight: 900;
   letter-spacing: 0.08em;
   color: #ffd60a;
   text-shadow: 0 3px 14px rgba(0,0,0,0.8);
+  pointer-events: none;
+  z-index: 7;
 }
 #hudLights { margin-top: 8px; }
 #hudLights .lamp {
