@@ -8,6 +8,7 @@ export const SURFACE_GRIP = {
   asphalt: 1.0,
   curb: 0.95,
   gravel: 0.65,
+  grass: 0.55,
 };
 
 export const TRACK_SPECS = [

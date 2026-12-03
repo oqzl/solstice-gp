@@ -51,7 +51,8 @@ function surfaceAt(spline, state) {
   const a = Math.abs(state.lateral);
   if (a <= half) return 'asphalt';
   if (a <= half + 1.1) return 'curb';
-  return 'gravel';
+  if (a <= half + 4.2) return 'gravel';
+  return 'grass';
 }
 
 export function stepVehicle(state, input, dt, spline) {
@@ -77,6 +78,12 @@ export function stepVehicle(state, input, dt, spline) {
   const dragForce = spec.drag * state.velForward * Math.abs(state.velForward) * 0.0042;
   accel -= dragForce;
   accel -= state.velForward * 0.025; // rolling resistance
+  // Off-road drag: gravel bogs the car down, grass (the green beyond
+  // the gravel) bogs it far more — but it always keeps crawling, so
+  // leaving the road is a time loss, never a dead stop.
+  const earlySurface = surfaceAt(spline, state);
+  if (earlySurface === 'gravel') accel -= state.velForward * 0.3;
+  if (earlySurface === 'grass') accel -= state.velForward * 0.85;
 
   if (input.brake > 0) {
     if (state.velForward > 0.4) {
@@ -111,7 +118,7 @@ export function stepVehicle(state, input, dt, spline) {
   const turnRadius = 11 + speed * 0.52;
   let yawRate = input.steer * (speed / turnRadius) * (state.drifting ? 1.3 : 1);
   const lateralAccel = Math.abs(yawRate) * speed;
-  const lateralCapacity = 13.5 * gripBase * loadGrip * (state.drifting ? 0.94 : 1);
+  const lateralCapacity = 15.0 * gripBase * loadGrip * (state.drifting ? 0.94 : 1);
   const understeer = lateralAccel > lateralCapacity
     ? Math.max(0.3, lateralCapacity / lateralAccel)
     : 1;

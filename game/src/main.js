@@ -10,7 +10,7 @@ import { TRACK_SPECS, trackSpecById } from './config/trackSpecs.js';
 import { TrackSpline } from './track/trackSpline.js';
 import {
   buildRoadSurfaces, buildRacingLine, buildCheckeredFinishArch,
-  buildBrakingBoards, buildStartGantry, setGantryLights,
+  buildBrakingBoards, buildStartGantry, setGantryLights, buildGuardrails,
 } from './track/trackMeshBuilder.js';
 import {
   createVehicleState, stepVehicle, detectSlipstream,
@@ -70,7 +70,7 @@ addEventListener('pointerdown', (ev) => {
   if (ev.pointerType !== 'touch' || document.body.classList.contains('touch')) return;
   document.body.classList.add('touch');
   document.getElementById('hudHint').textContent =
-    '◀ ▶ steer · hold ACCEL to drive · BRAKE slows · BOOST when the bar is full';
+    '◀ ▶ steer · hold ACCEL to drive · BRAKE mid-corner = drift · BOOST when the bar is full';
 }, { capture: true });
 
 addEventListener('keydown', (ev) => {
@@ -99,7 +99,13 @@ function playerInput() {
     // therefore inverted here; the AI drivers close their loop on
     // heading directly and keep the physics convention.
     steer: (left ? 1 : 0) + (right ? -1 : 0),
-    drift: keys.has('Space'),
+    // Handbrake rule: BRAKE while steering at speed is a drift, on
+    // every input method. It is what a player expects the brake
+    // pedal to do mid-corner, and touch has no separate drift key.
+    drift: keys.has('Space')
+      || ((keys.has('KeyS') || keys.has('ArrowDown') || touch.brake)
+        && (left || right)
+        && race && Math.abs(race.playerState.velForward) > 11),
     boost: keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.boost,
   };
 }
@@ -120,6 +126,7 @@ function buildRace(mode) {
   scene.scene.add(racingLine);
   scene.scene.add(buildCheckeredFinishArch(spline));
   scene.scene.add(buildBrakingBoards(spline));
+  scene.scene.add(buildGuardrails(spline));
   const gantry = buildStartGantry(spline);
   scene.scene.add(gantry);
 

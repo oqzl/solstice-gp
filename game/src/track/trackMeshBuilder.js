@@ -68,6 +68,46 @@ export function buildRoadSurfaces(spline) {
   return group;
 }
 
+// Guardrails at the physics barrier line (roadHalfWidth + 9), so the
+// limit of the world reads as a wall instead of an invisible stop.
+// A low vertical band with alternating red/white segments.
+export function buildGuardrails(spline) {
+  const group = new THREE.Group();
+  const half = spline.spec.roadHalfWidth + 9;
+  const step = 3.5;
+  const steps = Math.floor(spline.length / step);
+  const red = new THREE.Color(0xc22f24);
+  const white = new THREE.Color(0xd8d8d8);
+  for (const side of [-1, 1]) {
+    const positions = [];
+    const colors = [];
+    const indices = [];
+    for (let i = 0; i <= steps; i += 1) {
+      const frame = spline.frameAtDistance(i * step);
+      const off = side * half;
+      const x = frame.pos.x + frame.left.x * off;
+      const z = frame.pos.z + frame.left.z * off;
+      positions.push(x, frame.pos.y + 0.04, z, x, frame.pos.y + 0.62, z);
+      const c = Math.floor(i / 2) % 2 === 0 ? red : white;
+      colors.push(c.r, c.g, c.b, c.r, c.g, c.b);
+      if (i < steps) {
+        const a = i * 2;
+        indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.7, side: THREE.DoubleSide,
+    }));
+    group.add(mesh);
+  }
+  return group;
+}
+
 // The racing line ribbon: coloured by the target-speed profile —
 // green where the car should accelerate, amber to prepare, red to brake.
 export function buildRacingLine(spline) {
