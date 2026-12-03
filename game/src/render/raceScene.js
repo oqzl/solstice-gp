@@ -334,10 +334,10 @@ export class RaceScene {
       // direct, with just enough smoothing to take the edge off.
       desired = new THREE.Vector3(
         state.x + sinH * 0.55,
-        state.y + 1.3,
+        state.y + 1.16,
         state.z + cosH * 0.55,
       );
-      look = new THREE.Vector3(state.x + sinH * 30, state.y + 0.55, state.z + cosH * 30);
+      look = new THREE.Vector3(state.x + sinH * 30, state.y + 0.3, state.z + cosH * 30);
       this.cameraPos.lerp(desired, Math.min(1, dt * 22));
     } else {
       // Chase views sit a little lower and closer as speed builds,

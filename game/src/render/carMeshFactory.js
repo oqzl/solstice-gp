@@ -232,7 +232,7 @@ export function buildCarMesh(spec) {
   // (turning with the steering) but only the player car's is ever
   // switched on, by the main loop when the driver camera is active.
   const wheelTilt = new THREE.Group();
-  wheelTilt.position.set(0, 0.88, 1.18);
+  wheelTilt.position.set(0, 0.8, 1.06);
   wheelTilt.rotation.x = -0.3;
   const wheelSpin = new THREE.Group();
   const rim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.03, 10, 24), mat(0x17181c, 0.85, 0.05));
@@ -247,8 +247,10 @@ export function buildCarMesh(spec) {
   const spokeV = box(0.04, 0.17, 0.03, 0x23252b, 0, -0.08, 0, 0.7);
   wheelSpin.add(spokeV);
   wheelTilt.add(wheelSpin);
-  const column = box(0.07, 0.07, 0.34, 0x17181c, 0, 0.78, 1.34, 0.8);
-  column.rotation.x = 0.5;
+  // The column runs from the hub down-forward and lands on the
+  // front deck, so the wheel is carried by the car.
+  const column = box(0.07, 0.07, 0.34, 0x17181c, 0, 0.7, 1.2, 0.8);
+  column.rotation.x = 0.6;
   // Side mirrors for the driver's view: a housing on a stalk at
   // each side of the cockpit, with a live mirror face. The faces
   // are plain planes here — the scene swaps in render-target
@@ -258,7 +260,7 @@ export function buildCarMesh(spec) {
   const mirrorGroups = [];
   for (const side of [-1, 1]) {
     const mirrorGroup = new THREE.Group();
-    mirrorGroup.position.set(side * 0.72, 1.12, 1.28);
+    mirrorGroup.position.set(side * 0.66, 0.94, 1.12);
     mirrorGroup.rotation.y = side * -0.32;
     const stalk = box(0.16, 0.03, 0.03, 0x17181c, side * -0.08, -0.045, -0.01, 0.7);
     stalk.rotation.z = side * -0.5;
