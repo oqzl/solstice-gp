@@ -297,7 +297,7 @@ function stepResultsDrive(dt) {
   if (race.ghostMesh) race.ghostMesh.visible = false;
   poseCarMesh(race.playerMesh, playerState);
   race.rivals.forEach((rival, i) => poseCarMesh(race.rivalMeshes[i], rival.state));
-  race.scene.updateCamera(playerState, dt, true);
+  race.scene.updateCamera(playerState, dt, true, spline);
   const rpmRatio = (playerState.rpm - playerState.spec.idleRpm)
     / (playerState.spec.maxRpm - playerState.spec.idleRpm);
   audio.setEngine(rpmRatio, playerState.lastInput.throttle, Math.abs(playerState.velForward) / playerState.spec.topSpeed);
@@ -510,7 +510,7 @@ function loop(now) {
   poseCarMesh(race.playerMesh, playerState);
   race.rivals.forEach((rival, i) => poseCarMesh(race.rivalMeshes[i], rival.state));
   const finished = director.phase === 'finished';
-  race.scene.updateCamera(playerState, dt, finished);
+  race.scene.updateCamera(playerState, dt, finished, spline);
   race.playerMesh.userData.steeringWheel.visible = race.scene.cameraMode === 3;
   // The driver sits UNDER the roof: in driver view the car's own
   // roof/canopy is never drawn, so the ceiling can never appear
@@ -714,7 +714,9 @@ function stageBraking() {
 }
 
 function stageCockpit() {
-  stageCommon('azure-cliff', 'aurelia-gt4');
+  // ?shot=cockpit&car=<id> stages any car; default is the GT-4.
+  const carId = new URLSearchParams(location.search).get('car') || 'aurelia-gt4';
+  stageCommon('azure-cliff', carId);
   const { spline, playerState, director } = race;
   director.clockMs = 76400;
   race.scene.cameraMode = 3; // driver's view
@@ -743,7 +745,7 @@ function stageCockpit() {
     playerState.steerVisual = 0.5; // wheel visibly turned in the still
     poseCarMesh(race.playerMesh, playerState);
     race.rivals.forEach((rival, i) => poseCarMesh(race.rivalMeshes[i], rival.state));
-    race.scene.updateCamera(playerState, dt);
+    race.scene.updateCamera(playerState, dt, false, spline);
     hud.update({ director, playerState, gapSeconds: 0 });
     hud.drawMinimap(spline, [playerState, ...race.rivals.map((r) => r.state)], playerState);
   };

@@ -24,6 +24,7 @@ export const CAR_SPECS = [
     name: 'Aurelia GT-4',
     number: 4,
     silhouette: 'gt',
+    eyeY: 0.98, // driver's eye height: below the glasshouse top (1.05)
     tagline: 'Balanced GT coupe, happiest sideways.',
     color: 0xd8402a,
     accent: 0x1c1e24,
@@ -44,6 +45,7 @@ export const CAR_SPECS = [
     ratings: { speed: 4, accel: 4, corner: 4, drift: 5 },
   },
   {
+    eyeY: 0.98, // open cockpit: eye just under the cockpit rim line (1.01)
     id: 'vortex-f09',
     name: 'Vortex F-09',
     number: 9,
@@ -68,6 +70,7 @@ export const CAR_SPECS = [
     ratings: { speed: 4, accel: 4, corner: 5, drift: 3 },
   },
   {
+    eyeY: 0.94, // below the glass wedge top (1.01)
     id: 'kestrel-b86',
     name: 'Kestrel B-86',
     number: 86,
@@ -92,6 +95,7 @@ export const CAR_SPECS = [
     ratings: { speed: 3, accel: 5, corner: 4, drift: 5 },
   },
   {
+    eyeY: 0.9, // below the canopy dome top (0.97)
     id: 'obsidian-lmx',
     name: 'Obsidian LM-X',
     number: 10,

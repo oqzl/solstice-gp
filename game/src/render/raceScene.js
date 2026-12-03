@@ -298,7 +298,7 @@ export class RaceScene {
 
   // Chase camera with speed-sensitive FOV and impact shake. During the
   // finish celebration the camera orbits the car instead.
-  updateCamera(state, dt, orbiting = false) {
+  updateCamera(state, dt, orbiting = false, spline = null) {
     const speedRatio = Math.abs(state.velForward) / state.spec.topSpeed;
     let targetFov = computeSpeedFov(speedRatio, state.boosting > 0);
     // Portrait phones squeeze the horizontal field of view until
@@ -336,18 +336,26 @@ export class RaceScene {
       // dropping away below and the top half of the steering wheel
       // in the bottom of the frame. Near-rigid so the wheel feels
       // direct, with just enough smoothing to take the edge off.
-      // On a portrait screen the head sits back, or the wheel —
-      // only half a metre ahead — looms over everything and the
-      // mirrors leave the frame. Sitting back is safe because the
-      // roof is not drawn in this view.
+      // The eye point is per car (spec.eyeY) and always BELOW the
+      // roof line — the driver looks out from under the ceiling,
+      // never down at it. The head stays near the windscreen in
+      // both orientations: any further back and the long flat
+      // deck passes under the lens and fills the frame like a
+      // tabletop. Portrait only raises the eye a touch (still
+      // under the roof) and opens the lens (above).
       const portrait = this.camera.aspect < 1;
-      const back = portrait ? -0.3 : 0.55;
+      const back = portrait ? 0.3 : 0.55;
+      const eyeY = (state.spec.eyeY ?? 1.16) + (portrait ? 0.06 : 0);
       desired = new THREE.Vector3(
         state.x + sinH * back,
-        state.y + (portrait ? 1.24 : 1.16),
+        state.y + eyeY,
         state.z + cosH * back,
       );
-      look = new THREE.Vector3(state.x + sinH * 30, state.y + 0.3, state.z + cosH * 30);
+      // The gaze follows the road's height 30 m ahead, not the
+      // car's current height: on a descent a level gaze loses
+      // the road to a thin strip under a wall of sky.
+      const aheadY = spline ? spline.frameAtDistance(state.dist + 30).pos.y : state.y;
+      look = new THREE.Vector3(state.x + sinH * 30, aheadY + 0.3, state.z + cosH * 30);
       this.cameraPos.lerp(desired, Math.min(1, dt * 22));
     } else {
       // Chase views sit a little lower and closer as speed builds,
