@@ -48,10 +48,14 @@
         <button class="touchBtn" data-k="right" aria-label="Steer right">▶</button>
       </div>
       <div class="touchCluster right">
-        <button class="touchBtn small" data-k="reset" aria-label="Reset to track">RESET</button>
-        <button class="touchBtn small" data-k="brake" aria-label="Brake">BRAKE</button>
-        <button class="touchBtn small" data-k="boost" aria-label="Boost">BOOST</button>
-        <button class="touchBtn" data-k="throttle" aria-label="Accelerate">ACCEL</button>
+        <div class="touchRow">
+          <button class="touchBtn small" data-k="reset" aria-label="Reset to track">RESET</button>
+          <button class="touchBtn small" data-k="boost" aria-label="Boost">BOOST</button>
+        </div>
+        <div class="touchRow">
+          <button class="touchBtn pedalBig" data-k="brake" aria-label="Brake">BRAKE</button>
+          <button class="touchBtn pedalBig accel" data-k="throttle" aria-label="Accelerate">ACCEL</button>
+        </div>
       </div>
     </div>
   </div>
