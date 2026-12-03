@@ -22,6 +22,7 @@ export const CAR_SPECS = [
   {
     id: 'aurelia-gt4',
     name: 'Aurelia GT-4',
+    number: 4,
     silhouette: 'gt',
     tagline: 'Balanced GT coupe, happiest sideways.',
     color: 0xd8402a,
@@ -45,6 +46,7 @@ export const CAR_SPECS = [
   {
     id: 'vortex-f09',
     name: 'Vortex F-09',
+    number: 9,
     silhouette: 'open',
     tagline: 'Open-wheel. Brakes, fast corners.',
     color: 0x2456c8,
@@ -68,6 +70,7 @@ export const CAR_SPECS = [
   {
     id: 'kestrel-b86',
     name: 'Kestrel B-86',
+    number: 86,
     silhouette: 'wedge',
     tagline: '80s wedge hatch. Violent launch.',
     color: 0xf2b41c,
@@ -91,6 +94,7 @@ export const CAR_SPECS = [
   {
     id: 'obsidian-lmx',
     name: 'Obsidian LM-X',
+    number: 10,
     silhouette: 'lm',
     tagline: 'Low prototype. Slipstream king.',
     color: 0xe8e6df,

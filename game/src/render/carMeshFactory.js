@@ -162,6 +162,70 @@ export function buildCarMesh(spec) {
   flame.visible = false;
   group.add(flame);
 
+  // Livery: number roundels drawn on a canvas — the number comes
+  // from the model name (GT-4 wears 4, F-09 wears 9, B-86 wears 86,
+  // LM-X wears 10, X being ten) — on both doors and the roof, a
+  // rear-wing roundel on the formula car, and nose stripes where a
+  // silhouette has a flat deck to carry them. Anchors per silhouette.
+  const numberCanvas = document.createElement('canvas');
+  numberCanvas.width = 256;
+  numberCanvas.height = 256;
+  const nctx = numberCanvas.getContext('2d');
+  nctx.beginPath();
+  nctx.arc(128, 128, 122, 0, Math.PI * 2);
+  nctx.fillStyle = '#f4f1e8';
+  nctx.fill();
+  nctx.lineWidth = 10;
+  nctx.strokeStyle = '#1c1e24';
+  nctx.stroke();
+  nctx.fillStyle = '#1c1e24';
+  nctx.font = `900 ${spec.number >= 10 ? 128 : 158}px system-ui, sans-serif`;
+  nctx.textAlign = 'center';
+  nctx.textBaseline = 'middle';
+  nctx.fillText(String(spec.number), 128, 136);
+  const numberTex = new THREE.CanvasTexture(numberCanvas);
+  numberTex.anisotropy = 4;
+  const roundel = (r) => new THREE.Mesh(
+    new THREE.CircleGeometry(r, 28),
+    new THREE.MeshBasicMaterial({ map: numberTex, transparent: true }),
+  );
+  const DECO = {
+    gt: { door: [0.94, 0.45, 0.2, 0.3], roof: [1.06, -0.3, 0.34], stripes: [0.6, 1.45, 1.3, 0.11] },
+    open: { door: [0.47, 0.62, -0.9, 0.26], wing: true, spine: true },
+    wedge: { door: [0.91, 0.5, 0.1, 0.3], roof: [1.02, -0.55, 0.3] },
+    lm: { door: [0.96, 0.36, 0.3, 0.3], roof: [0.52, 1.5, 0.34], stripes: [0.52, 1.5, 1.2, 0.45] },
+  };
+  const deco = DECO[spec.silhouette];
+  if (deco) {
+    for (const side of [-1, 1]) {
+      const disc = roundel(deco.door[3]);
+      disc.position.set(side * deco.door[0], deco.door[1], deco.door[2]);
+      disc.rotation.y = side * Math.PI / 2;
+      group.add(disc);
+    }
+    if (deco.roof) {
+      const disc = roundel(deco.roof[2]);
+      disc.rotation.x = -Math.PI / 2;
+      disc.position.set(0, deco.roof[0], deco.roof[1]);
+      group.add(disc);
+    }
+    if (deco.wing) {
+      const disc = roundel(0.3);
+      disc.position.set(0, 0.98, -2.19);
+      disc.rotation.y = Math.PI;
+      group.add(disc);
+    }
+    if (deco.stripes) {
+      const [sy, sz, len, gap] = deco.stripes;
+      for (const side of [-1, 1]) {
+        group.add(box(0.15, 0.016, len, 0xf4f1e8, side * gap, sy, sz, 0.5));
+      }
+    }
+    if (deco.spine) {
+      group.add(box(0.2, 0.016, 3.2, 0xf4f1e8, 0, 0.6, 0.2, 0.5));
+    }
+  }
+
   // Steering wheel for the driver's view: a tilted rim on a short
   // column, placed so only its top half rises into the frame from
   // the cockpit camera. Hidden in every other view — it is posed

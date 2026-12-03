@@ -34,22 +34,41 @@ function softCircleTexture(inner = 'rgba(255,255,255,1)') {
   return new THREE.CanvasTexture(canvas);
 }
 
-const MAX_SKID_POINTS = 4200;
+const MAX_SKID_SEGMENTS = 9000;
 const MAX_PARTICLES = 900;
 
 export class VisualEffects {
   constructor(scene) {
-    // Skid marks: a line-strip buffer that grows as tyres slide.
-    this.skidPositions = new Float32Array(MAX_SKID_POINTS * 3);
+    // Skid marks: twin ribbon trails, one quad per rear tyre per
+    // step, laid on the asphalt and left there for the whole race.
+    // (This began as a single line through the rear axle; it read
+    // as a pen stroke, not as rubber, so it grew into ribbons.)
+    this.skidPositions = new Float32Array(MAX_SKID_SEGMENTS * 4 * 3);
     this.skidCount = 0;
     const skidGeo = new THREE.BufferGeometry();
     skidGeo.setAttribute('position', new THREE.BufferAttribute(this.skidPositions, 3));
-    this.skidLine = new THREE.LineSegments(
+    const skidIndex = new Uint32Array(MAX_SKID_SEGMENTS * 6);
+    for (let s = 0; s < MAX_SKID_SEGMENTS; s += 1) {
+      const v = s * 4;
+      const i = s * 6;
+      skidIndex[i] = v;
+      skidIndex[i + 1] = v + 1;
+      skidIndex[i + 2] = v + 2;
+      skidIndex[i + 3] = v;
+      skidIndex[i + 4] = v + 2;
+      skidIndex[i + 5] = v + 3;
+    }
+    skidGeo.setIndex(new THREE.BufferAttribute(skidIndex, 1));
+    skidGeo.setDrawRange(0, 0);
+    this.skidMesh = new THREE.Mesh(
       skidGeo,
-      new THREE.LineBasicMaterial({ color: 0x0c0c0e, transparent: true, opacity: 0.55 }),
+      new THREE.MeshBasicMaterial({
+        color: 0x0a0a0c, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide,
+      }),
     );
-    this.skidLine.frustumCulled = false;
-    scene.add(this.skidLine);
+    this.skidMesh.frustumCulled = false;
+    this.skidMesh.renderOrder = 1;
+    scene.add(this.skidMesh);
     this.lastSkid = new Map();
 
     // Particles: one Points cloud, per-particle life in a side table.
@@ -72,27 +91,37 @@ export class VisualEffects {
     scene.add(this.particlePoints);
   }
 
-  addSkidSegment(carId, x, y, z) {
-    const last = this.lastSkid.get(carId);
-    if (last) {
-      if (this.skidCount + 2 <= MAX_SKID_POINTS) {
-        const i = this.skidCount * 3;
-        this.skidPositions[i] = last.x;
-        this.skidPositions[i + 1] = last.y;
-        this.skidPositions[i + 2] = last.z;
-        this.skidPositions[i + 3] = x;
-        this.skidPositions[i + 4] = y + 0.04;
-        this.skidPositions[i + 5] = z;
-        this.skidCount += 2;
-        this.skidLine.geometry.setDrawRange(0, this.skidCount);
-        this.skidLine.geometry.attributes.position.needsUpdate = true;
-      }
+  // One ribbon segment for one tyre: a quad from the tyre's last
+  // ground point to its current one, widened along the car's
+  // lateral axis by half the tyre's width each way.
+  addSkidSegment(trailId, x, y, z, perpX, perpZ) {
+    const HALF_WIDTH = 0.15;
+    const last = this.lastSkid.get(trailId);
+    if (last && this.skidCount < MAX_SKID_SEGMENTS) {
+      const i = this.skidCount * 12;
+      const p = this.skidPositions;
+      p[i] = last.x + last.px * HALF_WIDTH;
+      p[i + 1] = y;
+      p[i + 2] = last.z + last.pz * HALF_WIDTH;
+      p[i + 3] = last.x - last.px * HALF_WIDTH;
+      p[i + 4] = y;
+      p[i + 5] = last.z - last.pz * HALF_WIDTH;
+      p[i + 6] = x - perpX * HALF_WIDTH;
+      p[i + 7] = y;
+      p[i + 8] = z - perpZ * HALF_WIDTH;
+      p[i + 9] = x + perpX * HALF_WIDTH;
+      p[i + 10] = y;
+      p[i + 11] = z + perpZ * HALF_WIDTH;
+      this.skidCount += 1;
+      this.skidMesh.geometry.setDrawRange(0, this.skidCount * 6);
+      this.skidMesh.geometry.attributes.position.needsUpdate = true;
     }
-    this.lastSkid.set(carId, { x, y: y + 0.04, z });
+    this.lastSkid.set(trailId, { x, z, px: perpX, pz: perpZ });
   }
 
   clearSkid(carId) {
-    this.lastSkid.delete(carId);
+    this.lastSkid.delete(`${carId}L`);
+    this.lastSkid.delete(`${carId}R`);
   }
 
   spawnParticle(x, y, z, vx, vy, vz, life, color) {
@@ -113,7 +142,17 @@ export class VisualEffects {
     const rearZ = state.z - cosH * 1.5;
     const sliding = Math.abs(state.velLateral) > 2.2 || state.drifting;
     if (sliding && Math.abs(state.velForward) > 6) {
-      this.addSkidSegment(carId, rearX, state.y + 0.03, rearZ);
+      // Both rear tyres lay a ribbon. The lateral axis is the car's
+      // right vector; the rear axle sits 1.42 m behind the centre.
+      const spread = state.spec.silhouette === 'open' ? 0.98 : 0.86;
+      const latX = cosH;
+      const latZ = -sinH;
+      const axleX = state.x - sinH * 1.42;
+      const axleZ = state.z - cosH * 1.42;
+      this.addSkidSegment(`${carId}L`,
+        axleX - latX * spread, state.y + 0.03, axleZ - latZ * spread, latX, latZ);
+      this.addSkidSegment(`${carId}R`,
+        axleX + latX * spread, state.y + 0.03, axleZ + latZ * spread, latX, latZ);
       if (Math.random() < 0.65) {
         this.spawnParticle(
           rearX, state.y + 0.25, rearZ,
