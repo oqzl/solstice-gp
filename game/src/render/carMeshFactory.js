@@ -308,12 +308,15 @@ export function buildCarMesh(spec) {
   // cockpit, a fixed drop below the driver's eye line, so the
   // rim's top arc stays under the sight line and the column
   // lands on the dash.
+  // The wheel sits LOW — its hub a long drop under the eye
+  // line, top arc near the dash line — and forward with the
+  // driver's forward viewpoint, on a long column to the dash.
   const WHEEL = {
-    gt: { y: 0.8, z: 1.1 },
-    open: { y: 0.72, z: 1.18 },
-    wedge: { y: 0.84, z: 1.07 },
-    lm: { y: 0.72, z: 1.1 },
-  }[spec.silhouette] ?? { y: spec.eyeY - 0.26, z: 1.18 };
+    gt: { y: 0.72, z: 1.18 },
+    open: { y: 0.64, z: 1.26 },
+    wedge: { y: 0.78, z: 1.15 },
+    lm: { y: 0.66, z: 1.1 },
+  }[spec.silhouette] ?? { y: spec.eyeY - 0.32, z: 1.26 };
   const wheelTilt = new THREE.Group();
   wheelTilt.position.set(0, WHEEL.y, WHEEL.z);
   wheelTilt.rotation.x = -0.3;
@@ -332,8 +335,12 @@ export function buildCarMesh(spec) {
   wheelTilt.add(wheelSpin);
   // The column runs from the hub down-forward and lands on the
   // front deck, so the wheel is carried by the car.
-  const column = box(0.045, 0.045, 0.36, 0x17181c, 0, WHEEL.y - 0.05, WHEEL.z - 0.18, 0.8);
+  // The column runs from the hub FORWARD and down to the
+  // bulkhead. Centred behind the hub it points at the driver
+  // and renders as a thick post under the wheel.
+  const column = box(0.045, 0.045, 0.44, 0x17181c, 0, WHEEL.y - 0.1, WHEEL.z + 0.1, 0.8);
   column.rotation.x = 0.42;
+  column.castShadow = false; // its shadow reads as a black fin on pale bodywork
   // Side mirrors for the driver's view: a housing on a stalk at
   // each side of the cockpit, with a live mirror face. The faces
   // are plain planes here — the scene swaps in render-target
@@ -345,7 +352,7 @@ export function buildCarMesh(spec) {
   // ahead of the cockpit: at the dash corners they fall outside
   // the camera's field of view entirely, ahead they stay in
   // frame at the edges (fender mirrors, like classic racers).
-  const mirrorZ = { gt: 1.05, open: 1.12, wedge: 1.0, lm: 1.05 }[spec.silhouette] ?? 1.12;
+  const mirrorZ = { gt: 1.4, open: 1.47, wedge: 1.35, lm: 1.4 }[spec.silhouette] ?? 1.47;
   for (const side of [-1, 1]) {
     const mirrorGroup = new THREE.Group();
     mirrorGroup.position.set(side * 0.66, spec.eyeY - 0.04, mirrorZ);

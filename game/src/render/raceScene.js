@@ -338,13 +338,13 @@ export class RaceScene {
       // direct, with just enough smoothing to take the edge off.
       // The eye point is per car (spec.eyeY) and always BELOW the
       // roof line — the driver looks out from under the ceiling,
-      // never down at it. The head stays near the windscreen in
-      // both orientations: any further back and the long flat
-      // deck passes under the lens and fills the frame like a
-      // tabletop. Portrait only raises the eye a touch (still
-      // under the roof) and opens the lens (above).
+      // never down at it. The head sits well forward, over the
+      // dash: from further back the long flat deck passes under
+      // the lens and fills the frame like a tabletop, and the
+      // view feels like the back seat. Portrait raises the eye a
+      // touch (still under the roof) and opens the lens (above).
       const portrait = this.camera.aspect < 1;
-      const back = portrait ? 0.3 : 0.55;
+      const back = portrait ? 0.38 : 0.62;
       const eyeY = (state.spec.eyeY ?? 1.16) + (portrait ? 0.03 : 0);
       desired = new THREE.Vector3(
         state.x + sinH * back,
