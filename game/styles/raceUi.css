@@ -59,7 +59,7 @@ body:not(.touch) #touchControls { display: none !important; }
 /* Demo mode shows the controls on every device: they are the
    autopilot's hands, lit live as it drives. */
 body.demo #touchControls { display: flex !important; }
-.modeRow .demoBtn { flex: 1 1 100%; background: #10131c; color: #ffd60a; }
+.modeRow .demoBtn { flex: 1 1 100%; background: #10131c; color: #ffd60a; font-size: 15px; padding: 9px 20px; border-radius: 10px; }
 .modeRow .demoBtn:hover { background: #1a2030; }
 /* On touch the speed cluster moves to the top-right so the pedals
    own the bottom-right corner. */
@@ -197,7 +197,7 @@ body.touch #hudHint { display: block; font-size: 11.5px; max-width: 62vw; }
   font-size: 20px;
   font-weight: 800;
   letter-spacing: 0.22em;
-  margin: 12px 0 0;
+  margin: 9px 0 0;
 }
 
 .bigButton {
@@ -231,7 +231,7 @@ body.touch #hudHint { display: block; font-size: 11.5px; max-width: 62vw; }
   text-align: left;
   flex: 1 1 168px;
   max-width: 252px;
-  padding: 13px 15px;
+  padding: 10px 12px;
   border-radius: 14px;
   border: 2px solid rgba(255,255,255,0.22);
   background: rgba(10, 16, 24, 0.72);
@@ -242,7 +242,7 @@ body.touch #hudHint { display: block; font-size: 11.5px; max-width: 62vw; }
 .card.selected { border-color: #ffd60a; background: rgba(46, 38, 6, 0.8); }
 /* The 3D preview lives in the card's background layer so it costs
    no extra layout height; the text sits over a soft inner shade. */
-.carCard { position: relative; overflow: hidden; min-height: 176px; display: flex; flex-direction: column; justify-content: flex-end; box-shadow: inset 0 -70px 55px -35px rgba(4, 7, 13, 0.9), inset 0 46px 40px -30px rgba(4, 7, 13, 0.55); }
+.carCard { position: relative; overflow: hidden; min-height: 140px; display: flex; flex-direction: column; justify-content: flex-end; box-shadow: inset 0 -70px 55px -35px rgba(4, 7, 13, 0.9), inset 0 46px 40px -30px rgba(4, 7, 13, 0.55); }
 .carCard > span { position: relative; z-index: 1; text-shadow: 0 1px 5px rgba(0, 0, 0, 0.9); }
 .cardPreview { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 0; }
 .cardName { display: block; font-size: 17.5px; font-weight: 800; }
@@ -259,12 +259,13 @@ body.touch #hudHint { display: block; font-size: 11.5px; max-width: 62vw; }
   background: linear-gradient(180deg, transparent, rgba(4, 8, 14, 0.88) 40%);
   z-index: 2;
 }
-#screenGarage .modeRow { flex-wrap: nowrap; width: min(560px, 100%); }
+#screenGarage .modeRow { flex-wrap: wrap; width: min(560px, 100%); }
+#screenGarage .modeRow button.demoBtn { flex: 1 1 100%; font-size: 14px; padding: 8px 12px; }
 #screenGarage .modeRow .bigButton {
   flex: 1 1 0;
   text-align: center;
   line-height: 1.25;
-  padding: 10px 8px;
+  padding: 7px 8px;
 }
 .bigButton .btnSub { display: block; font-size: 0.72em; font-weight: 600; letter-spacing: 2.5px; opacity: 0.75; }
 
@@ -289,13 +290,13 @@ body.touch #hudHint { display: block; font-size: 11.5px; max-width: 62vw; }
    type, and a results table that fits the width. */
 @media (max-width: 620px) {
   .screen { gap: 8px; padding: 14px 10px 10px; }
-  .screenTitle { font-size: 27px; }
-  .groupLabel { font-size: 17px; margin-top: 8px; }
+  .screenTitle { font-size: 24px; margin: 2px 0; }
+  .groupLabel { font-size: 17px; margin-top: 6px; }
   .card { flex-basis: 148px; padding: 8px 10px; border-radius: 11px; }
   .cardName { font-size: 14.5px; }
   .cardTag { font-size: 10.5px; margin: 2px 0 4px; line-height: 1.3; }
   .cardStats { font-size: 10px; letter-spacing: 0.4px; gap: 0 8px; line-height: 1.45; }
-  .carCard { min-height: 158px; }
+  .carCard { min-height: 118px; }
   #screenGarage .modeRow .bigButton { font-size: 15px; }
   .cardGrid { gap: 8px; }
   .bigButton { font-size: 16px; padding: 11px 18px; }
