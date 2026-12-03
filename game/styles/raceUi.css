@@ -56,6 +56,11 @@ html, body {
 .touchBtn.pedalBig.accel { font-size: 16px; border-color: rgba(255, 255, 255, 0.65); }
 .touchBtn.held { background: rgba(255, 214, 10, 0.75); color: #10131c; border-color: #ffd60a; }
 body:not(.touch) #touchControls { display: none !important; }
+/* Demo mode shows the controls on every device: they are the
+   autopilot's hands, lit live as it drives. */
+body.demo #touchControls { display: flex !important; }
+.modeRow .demoBtn { flex: 1 1 100%; background: #10131c; color: #ffd60a; }
+.modeRow .demoBtn:hover { background: #1a2030; }
 /* On touch the speed cluster moves to the top-right so the pedals
    own the bottom-right corner. */
 body.touch .hudBottomRight { top: 56px; bottom: auto; }

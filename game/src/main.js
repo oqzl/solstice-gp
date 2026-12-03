@@ -87,6 +87,28 @@ addEventListener('keydown', (ev) => {
 addEventListener('keyup', (ev) => keys.delete(ev.code));
 stage.addEventListener('contextmenu', (ev) => ev.preventDefault());
 
+// Demo showcase: light the on-screen controls with the inputs the
+// autopilot is making, so the driving reads as operation, not magic.
+// The physics steer sign is used directly: positive steer turns the
+// car toward screen-left, matching the LEFT button.
+function highlightDemoInputs(input) {
+  const lit = {
+    left: input.steer > 0.2,
+    right: input.steer < -0.2,
+    throttle: input.throttle > 0.05,
+    brake: input.brake > 0.05,
+    boost: !!input.boost,
+  };
+  for (const [key, on] of Object.entries(lit)) {
+    const btn = document.querySelector(`.touchBtn[data-k="${key}"]`);
+    if (btn) btn.classList.toggle('held', on);
+  }
+}
+
+function clearDemoHighlights() {
+  document.querySelectorAll('.touchBtn.held').forEach((b) => b.classList.remove('held'));
+}
+
 function playerInput() {
   const left = keys.has('KeyA') || keys.has('ArrowLeft') || touch.left;
   const right = keys.has('KeyD') || keys.has('ArrowRight') || touch.right;
@@ -132,7 +154,7 @@ function buildRace(mode) {
 
   const effects = new VisualEffects(scene.scene);
   const streaks = new SlipstreamStreaks(scene.scene);
-  const director = new RaceDirector({ mode, totalLaps: 3, spline });
+  const director = new RaceDirector({ mode: mode === 'demo' ? 'race' : mode, totalLaps: 3, spline });
   director.register('player', true);
 
   const playerSpec = carSpecById(selection.carId);
@@ -141,9 +163,22 @@ function buildRace(mode) {
   const playerMesh = buildCarMesh(playerSpec);
   scene.scene.add(playerMesh);
 
+  // Demo mode: a showcase driver pilots the player's own car with
+  // the ordinary rival AI — real inputs through the real physics,
+  // nothing scripted. Its state is swapped for the player's so the
+  // camera, HUD and results all treat it as the player car.
+  let demoDriver = null;
+  if (mode === 'demo') {
+    demoDriver = createRival(
+      { name: 'DEMO', carId: playerSpec.id, aggression: 1.0, lineOffset: 0, skill: 1.0 },
+      playerSpec, spline, playerSlot.dist, playerSlot.lateral,
+    );
+    demoDriver.state = playerState;
+  }
+
   const rivals = [];
   const rivalMeshes = [];
-  if (mode === 'race') {
+  if (mode !== 'timetrial') {
     RIVAL_PROFILES.forEach((profile, i) => {
       const spec = carSpecById(profile.carId);
       const slot = gridSlot(i, spline);
@@ -179,8 +214,9 @@ function buildRace(mode) {
   return {
     mode, trackSpec, spline, scene, racingLine, gantry, effects, streaks,
     director, playerState, playerMesh, rivals, rivalMeshes, ghost, ghostMesh,
+    demoDriver, demoActive: mode === 'demo',
     started: false, finishedShown: false, resetBannerTimer: 0,
-    names: new Map([['player', 'YOU']]),
+    names: new Map([['player', mode === 'demo' ? 'DEMO' : 'YOU']]),
   };
 }
 
@@ -190,6 +226,7 @@ function startRace(mode) {
     stage.innerHTML = '';
   }
   race = buildRace(mode);
+  document.body.classList.toggle('demo', mode === 'demo');
   appState = 'race';
   paused = false;
   hud.showScreen(null);
@@ -214,7 +251,9 @@ function showGarageRefresh() {
     onSelectTrack: (id) => { selection.trackId = id; showGarageRefresh(); },
     onRace: () => startRace('race'),
     onTimeTrial: () => startRace('timetrial'),
+    onDemo: () => startRace('demo'),
   });
+  document.body.classList.remove('demo');
   if (!garagePreviews) garagePreviews = new GaragePreviews();
   garagePreviews.mount(document.getElementById('garageCars'));
   garagePreviews.setSelected(selection.carId);
@@ -225,12 +264,15 @@ function showGarageRefresh() {
 function showResults() {
   const rows = race.director.results().map((row) => ({
     ...row,
-    name: row.isPlayer ? 'YOU' : row.id,
+    name: row.isPlayer ? (race.mode === 'demo' ? 'DEMO' : 'YOU') : row.id,
   }));
   const playerRow = rows.find((r) => r.isPlayer);
+  const place = ['', '1ST', '2ND', '3RD', '4TH', '5TH', '6TH'][playerRow.position];
   const title = race.mode === 'timetrial'
     ? `TIME TRIAL — ${playerRow.finished ? 'FINISH' : 'OUT OF TIME'}`
-    : `${['', '1ST', '2ND', '3RD', '4TH', '5TH', '6TH'][playerRow.position]} PLACE`;
+    : race.mode === 'demo'
+      ? `DEMO — ${place} PLACE`
+      : `${place} PLACE`;
   const trackIndex = TRACK_SPECS.findIndex((t) => t.id === selection.trackId);
   const nextTrack = TRACK_SPECS[(trackIndex + 1) % TRACK_SPECS.length];
   renderResults({
@@ -278,7 +320,9 @@ function loop(now) {
   if (director.phase === 'lights') {
     const rpmRatio = (playerState.rpm - playerState.spec.idleRpm)
       / (playerState.spec.maxRpm - playerState.spec.idleRpm);
-    const input = playerInput();
+    const input = race.mode === 'demo'
+      ? { throttle: 0, brake: 0, steer: 0, drift: false, boost: false }
+      : playerInput();
     playerState.rpm += ((playerState.spec.idleRpm + input.throttle * 4200) - playerState.rpm) * Math.min(1, dt * 6);
     const ev = director.updateLights(dt, input.throttle > 0.1 ? rpmRatio : null);
     hud.setLights(director.lightsLit, false);
@@ -289,7 +333,9 @@ function loop(now) {
       hud.setLights(5, true);
       setGantryLights(race.gantry, 5, true);
       setTimeout(() => hud.hideLights(), 900);
-      if (ev.perfectStart) {
+      if (race.mode === 'demo') {
+        hud.banner('DEMO — AUTOPILOT');
+      } else if (ev.perfectStart) {
         playerState.boosting = 0.9;
         playerState.velForward = 6;
         hud.banner('PERFECT START!');
@@ -306,10 +352,25 @@ function loop(now) {
   }
 
   // Racing.
-  const input = playerInput();
-  stepVehicle(playerState, input, dt, spline);
-  detectSlipstream(playerState, race.rivals.map((r) => r.state));
   const playerEntry = director.entry('player');
+  if (race.mode === 'demo' && race.demoActive) {
+    // The autopilot drives through the same input channel a human
+    // uses; its inputs are lit on the on-screen controls as it makes
+    // them. Any real input from the player takes the wheel back.
+    updateRival(race.demoDriver, dt, spline,
+      [playerState, ...race.rivals.map((r) => r.state)],
+      playerEntry.raceDist, playerEntry.raceDist);
+    highlightDemoInputs(playerState.lastInput);
+    const human = playerInput();
+    if (human.throttle > 0 || human.brake > 0 || human.steer !== 0 || human.boost) {
+      race.demoActive = false;
+      clearDemoHighlights();
+      hud.banner('YOU ARE DRIVING');
+    }
+  } else {
+    stepVehicle(playerState, playerInput(), dt, spline);
+  }
+  detectSlipstream(playerState, race.rivals.map((r) => r.state));
   for (const rival of race.rivals) {
     const rivalEntry = director.entry(rival.profile.name);
     updateRival(rival, dt, spline, [playerState, ...race.rivals.map((r) => r.state)],
@@ -381,10 +442,10 @@ function loop(now) {
   else race.streaks.hide();
   const rpmRatio = (playerState.rpm - playerState.spec.idleRpm)
     / (playerState.spec.maxRpm - playerState.spec.idleRpm);
-  audio.setEngine(rpmRatio, input.throttle, Math.abs(playerState.velForward) / playerState.spec.topSpeed);
+  audio.setEngine(rpmRatio, playerState.lastInput.throttle, Math.abs(playerState.velForward) / playerState.spec.topSpeed);
   const sliding = Math.abs(playerState.velLateral) > 2.4 || playerState.drifting ? 1 : 0;
   audio.setSkid(sliding * Math.min(1, Math.abs(playerState.velForward) / 20));
-  if (input.boost && playerState.boosting > 0.9) audio.boostWhoosh();
+  if (playerState.lastInput.boost && playerState.boosting > 0.9) audio.boostWhoosh();
 
   poseCarMesh(race.playerMesh, playerState);
   race.rivals.forEach((rival, i) => poseCarMesh(race.rivalMeshes[i], rival.state));
