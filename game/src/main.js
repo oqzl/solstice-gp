@@ -22,6 +22,7 @@ import { GhostRecorder, GhostPlayback } from './race/ghostRecorder.js';
 import { buildCarMesh, poseCarMesh } from './render/carMeshFactory.js';
 import { RaceScene } from './render/raceScene.js';
 import { GaragePreviews } from './render/garagePreview.js';
+import { TitleShowcase } from './render/titlePreview.js';
 import { VisualEffects, SlipstreamStreaks } from './render/visualEffects.js';
 import { EngineAudio } from './audio/engineAudio.js';
 import { RaceHud, renderGarage, renderResults } from './ui/raceHud.js';
@@ -313,6 +314,7 @@ function loop(now) {
     return;
   }
   if (!race || appState !== 'race' || paused) {
+    if (appState === 'title' && titleShowcase) titleShowcase.tick(dt);
     if (appState === 'garage' && garagePreviews) garagePreviews.tick(dt);
     if (race && (appState === 'race' || appState === 'results')) race.scene.render();
     return;
@@ -741,6 +743,8 @@ addEventListener('resize', () => {
 });
 
 hud.showScreen('screenTitle');
+const titleShowcase = new TitleShowcase();
+titleShowcase.mount(document.getElementById('titleCar'));
 const shot = new URLSearchParams(location.search).get('shot');
 if (shot && STAGERS[shot]) {
   hud.showScreen(null);
