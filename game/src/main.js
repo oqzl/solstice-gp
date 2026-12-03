@@ -93,7 +93,12 @@ function playerInput() {
   return {
     throttle: keys.has('KeyW') || keys.has('ArrowUp') || touch.throttle ? 1 : 0,
     brake: keys.has('KeyS') || keys.has('ArrowDown') || touch.brake ? 1 : 0,
-    steer: (left ? -1 : 0) + (right ? 1 : 0),
+    // Sign note: in the physics frame a positive steer increases the
+    // heading, which on screen is a LEFT turn (the heading is measured
+    // against the viewer's z axis). The human-facing mapping is
+    // therefore inverted here; the AI drivers close their loop on
+    // heading directly and keep the physics convention.
+    steer: (left ? 1 : 0) + (right ? -1 : 0),
     drift: keys.has('Space'),
     boost: keys.has('ShiftLeft') || keys.has('ShiftRight') || touch.boost,
   };
