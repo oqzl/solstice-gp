@@ -163,6 +163,7 @@ function buildRace(mode, demo = false) {
   const playerState = createVehicleState(playerSpec, spline, playerSlot.dist, playerSlot.lateral);
   const playerMesh = buildCarMesh(playerSpec);
   scene.scene.add(playerMesh);
+  scene.setMirrors(playerMesh.userData.mirrors);
 
   // Demo mode: a dedicated showcase driver pilots the player's own
   // car — out-in-out lines, hairpin drifts, boost on the exits — with

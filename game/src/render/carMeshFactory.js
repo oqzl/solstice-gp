@@ -249,12 +249,40 @@ export function buildCarMesh(spec) {
   wheelTilt.add(wheelSpin);
   const column = box(0.07, 0.07, 0.34, 0x17181c, 0, 0.78, 1.34, 0.8);
   column.rotation.x = 0.5;
+  // Side mirrors for the driver's view: a housing on a stalk at
+  // each side of the cockpit, with a live mirror face. The faces
+  // are plain planes here — the scene swaps in render-target
+  // textures fed by real reflected cameras (see RaceScene), so
+  // what they show is the world behind, geometrically true.
+  const mirrorFaces = [];
+  const mirrorGroups = [];
+  for (const side of [-1, 1]) {
+    const mirrorGroup = new THREE.Group();
+    mirrorGroup.position.set(side * 0.72, 1.12, 1.28);
+    mirrorGroup.rotation.y = side * -0.32;
+    const stalk = box(0.16, 0.03, 0.03, 0x17181c, side * -0.08, -0.045, -0.01, 0.7);
+    stalk.rotation.z = side * -0.5;
+    mirrorGroup.add(stalk);
+    const housing = box(0.23, 0.115, 0.03, 0x17181c, 0, 0, 0, 0.85);
+    mirrorGroup.add(housing);
+    const face = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.205, 0.09),
+      new THREE.MeshBasicMaterial({ color: 0x39434e }),
+    );
+    face.position.z = -0.021;
+    face.rotation.y = Math.PI;
+    mirrorGroup.add(face);
+    mirrorFaces.push({ side, face });
+    mirrorGroups.push(mirrorGroup);
+  }
+
   // Wheel and column live under one assembly so the whole thing
   // hides outside the driver's view (a column floating on the nose
   // would show in the chase views).
   const wheelAssembly = new THREE.Group();
   wheelAssembly.add(wheelTilt);
   wheelAssembly.add(column);
+  for (const mirrorGroup of mirrorGroups) wheelAssembly.add(mirrorGroup);
   wheelAssembly.visible = false;
   group.add(wheelAssembly);
 
@@ -263,6 +291,7 @@ export function buildCarMesh(spec) {
   group.userData.flame = flame;
   group.userData.steeringWheel = wheelAssembly;
   group.userData.steeringWheelSpin = wheelSpin;
+  group.userData.mirrors = mirrorFaces;
   return group;
 }
 

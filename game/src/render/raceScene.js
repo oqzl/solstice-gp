@@ -245,7 +245,12 @@ export class RaceScene {
     this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Shadow maps refresh once per frame on the main pass; the
+    // mirror passes reuse them (see render()).
+    this.renderer.shadowMap.autoUpdate = false;
     container.appendChild(this.renderer.domElement);
+    this.mirrorRig = null;
+    this.driveState = null;
 
     this.scene = new THREE.Scene();
     this.scene.fog = new THREE.Fog(trackSpec.sky.fog, 190, 780);
@@ -353,13 +358,52 @@ export class RaceScene {
     this.camera.position.copy(this.cameraPos);
     this.camera.position.y += jitter;
     this.camera.lookAt(look);
+    this.driveState = state;
     // Keep the shadow frustum centred near the player.
     this.sun.position.set(state.x + 120, state.y + 150, state.z + 60);
     this.sun.target.position.set(state.x, state.y, state.z);
     this.sun.target.updateMatrixWorld();
   }
 
+  // Live side mirrors for the driver's view. Each mirror face is
+  // fed by its own small render target, and the camera for it sits
+  // at the mirror and looks along the true reflection of the
+  // driver's view direction — real geometry, not a faked feed.
+  // The texture is flipped horizontally because a mirror reverses
+  // left and right.
+  setMirrors(mirrorFaces) {
+    if (!mirrorFaces || !mirrorFaces.length) return;
+    this.mirrorRig = mirrorFaces.map(({ face }) => {
+      const target = new THREE.WebGLRenderTarget(224, 112);
+      target.texture.wrapS = THREE.RepeatWrapping;
+      target.texture.repeat.x = -1;
+      face.material = new THREE.MeshBasicMaterial({ map: target.texture, color: 0xe8f0f4 });
+      return { face, target, camera: new THREE.PerspectiveCamera(46, 2, 0.1, 500) };
+    });
+  }
+
+  renderMirrors() {
+    const eye = this.cameraPos;
+    for (const m of this.mirrorRig) m.face.visible = false;
+    for (const m of this.mirrorRig) {
+      const worldPos = new THREE.Vector3();
+      m.face.getWorldPosition(worldPos);
+      const normal = new THREE.Vector3();
+      m.face.getWorldDirection(normal);
+      const viewDir = worldPos.clone().sub(eye).normalize();
+      const reflected = viewDir.sub(normal.multiplyScalar(2 * viewDir.dot(normal)));
+      m.camera.position.copy(worldPos);
+      m.camera.lookAt(worldPos.clone().add(reflected));
+      this.renderer.setRenderTarget(m.target);
+      this.renderer.render(this.scene, m.camera);
+    }
+    this.renderer.setRenderTarget(null);
+    for (const m of this.mirrorRig) m.face.visible = true;
+  }
+
   render() {
+    if (this.mirrorRig && this.cameraMode === 3 && this.driveState) this.renderMirrors();
+    this.renderer.shadowMap.needsUpdate = true;
     this.renderer.render(this.scene, this.camera);
   }
 
