@@ -168,7 +168,7 @@ export class RaceHud {
 
 // Garage: one card per car and per track, click to select, plus the
 // two mode buttons. Rendering is data-driven from the spec tables.
-export function renderGarage({ cars, tracks, selectedCar, selectedTrack, onSelectCar, onSelectTrack, onRace, onTimeTrial, onDemo }) {
+export function renderGarage({ cars, tracks, selectedCar, selectedTrack, onSelectCar, onSelectTrack, onRace, onTimeTrial, onDemoRace, onDemoTimeTrial }) {
   const carGrid = el('garageCars');
   carGrid.innerHTML = '';
   for (const spec of cars) {
@@ -200,7 +200,8 @@ export function renderGarage({ cars, tracks, selectedCar, selectedTrack, onSelec
   }
   el('btnRace').onclick = onRace;
   el('btnTimeTrial').onclick = onTimeTrial;
-  el('btnDemo').onclick = onDemo;
+  el('btnDemoRace').onclick = onDemoRace;
+  el('btnDemoTimeTrial').onclick = onDemoTimeTrial;
 }
 
 export function renderResults({ title, rows, playerId, onGarage, onNext, nextLabel }) {

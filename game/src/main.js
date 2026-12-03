@@ -16,7 +16,7 @@ import {
   createVehicleState, stepVehicle, detectSlipstream,
   resolveCarCollision, resetCarToTrack,
 } from './physics/vehiclePhysics.js';
-import { RIVAL_PROFILES, createRival, updateRival } from './ai/rivalDrivers.js';
+import { RIVAL_PROFILES, createRival, updateRival, createDemoDriver, updateDemoDriver } from './ai/rivalDrivers.js';
 import { RaceDirector } from './race/raceDirector.js';
 import { GhostRecorder, GhostPlayback } from './race/ghostRecorder.js';
 import { buildCarMesh, poseCarMesh } from './render/carMeshFactory.js';
@@ -139,7 +139,7 @@ function gridSlot(index, spline) {
   return { dist: spline.length - 26 - row * 11, lateral: col * 3.1 };
 }
 
-function buildRace(mode) {
+function buildRace(mode, demo = false) {
   const trackSpec = trackSpecById(selection.trackId);
   const spline = new TrackSpline(trackSpec);
   const scene = new RaceScene(stage, trackSpec, spline);
@@ -154,7 +154,7 @@ function buildRace(mode) {
 
   const effects = new VisualEffects(scene.scene);
   const streaks = new SlipstreamStreaks(scene.scene);
-  const director = new RaceDirector({ mode: mode === 'demo' ? 'race' : mode, totalLaps: 3, spline });
+  const director = new RaceDirector({ mode, totalLaps: 3, spline });
   director.register('player', true);
 
   const playerSpec = carSpecById(selection.carId);
@@ -163,22 +163,20 @@ function buildRace(mode) {
   const playerMesh = buildCarMesh(playerSpec);
   scene.scene.add(playerMesh);
 
-  // Demo mode: a showcase driver pilots the player's own car with
-  // the ordinary rival AI — real inputs through the real physics,
-  // nothing scripted. Its state is swapped for the player's so the
-  // camera, HUD and results all treat it as the player car.
+  // Demo mode: a dedicated showcase driver pilots the player's own
+  // car — out-in-out lines, hairpin drifts, boost on the exits — with
+  // real inputs through the real physics, nothing scripted. Its state
+  // is swapped for the player's so the camera, HUD and results all
+  // treat it as the player car. Works for both race and time trial.
   let demoDriver = null;
-  if (mode === 'demo') {
-    demoDriver = createRival(
-      { name: 'DEMO', carId: playerSpec.id, aggression: 1.0, lineOffset: 0, skill: 1.0 },
-      playerSpec, spline, playerSlot.dist, playerSlot.lateral,
-    );
+  if (demo) {
+    demoDriver = createDemoDriver(playerSpec, spline, playerSlot.dist, playerSlot.lateral);
     demoDriver.state = playerState;
   }
 
   const rivals = [];
   const rivalMeshes = [];
-  if (mode !== 'timetrial') {
+  if (mode === 'race') {
     RIVAL_PROFILES.forEach((profile, i) => {
       const spec = carSpecById(profile.carId);
       const slot = gridSlot(i, spline);
@@ -207,26 +205,27 @@ function buildRace(mode) {
       });
       scene.scene.add(ghostMesh);
     }
-    ghostRecorder.start(selection.trackId, selection.carId);
+    // The demo never records: its ghost would be unbeatable by design.
+    if (!demo) ghostRecorder.start(selection.trackId, selection.carId);
   }
 
   hud.resetMinimap();
   return {
     mode, trackSpec, spline, scene, racingLine, gantry, effects, streaks,
     director, playerState, playerMesh, rivals, rivalMeshes, ghost, ghostMesh,
-    demoDriver, demoActive: mode === 'demo',
+    demoDriver, demo, demoActive: demo,
     started: false, finishedShown: false, resetBannerTimer: 0,
-    names: new Map([['player', mode === 'demo' ? 'DEMO' : 'YOU']]),
+    names: new Map([['player', demo ? 'DEMO' : 'YOU']]),
   };
 }
 
-function startRace(mode) {
+function startRace(mode, demo = false) {
   if (race) {
     race.scene.renderer.dispose();
     stage.innerHTML = '';
   }
-  race = buildRace(mode);
-  document.body.classList.toggle('demo', mode === 'demo');
+  race = buildRace(mode, demo);
+  document.body.classList.toggle('demo', demo);
   appState = 'race';
   paused = false;
   hud.showScreen(null);
@@ -251,7 +250,8 @@ function showGarageRefresh() {
     onSelectTrack: (id) => { selection.trackId = id; showGarageRefresh(); },
     onRace: () => startRace('race'),
     onTimeTrial: () => startRace('timetrial'),
-    onDemo: () => startRace('demo'),
+    onDemoRace: () => startRace('race', true),
+    onDemoTimeTrial: () => startRace('timetrial', true),
   });
   document.body.classList.remove('demo');
   if (!garagePreviews) garagePreviews = new GaragePreviews();
@@ -264,14 +264,14 @@ function showGarageRefresh() {
 function showResults() {
   const rows = race.director.results().map((row) => ({
     ...row,
-    name: row.isPlayer ? (race.mode === 'demo' ? 'DEMO' : 'YOU') : row.id,
+    name: row.isPlayer ? (race.demo ? 'DEMO' : 'YOU') : row.id,
   }));
   const playerRow = rows.find((r) => r.isPlayer);
   const place = ['', '1ST', '2ND', '3RD', '4TH', '5TH', '6TH'][playerRow.position];
-  const title = race.mode === 'timetrial'
-    ? `TIME TRIAL — ${playerRow.finished ? 'FINISH' : 'OUT OF TIME'}`
-    : race.mode === 'demo'
-      ? `DEMO — ${place} PLACE`
+  const title = race.demo
+    ? (race.mode === 'timetrial' ? 'DEMO — TIME TRIAL' : `DEMO — ${place} PLACE`)
+    : race.mode === 'timetrial'
+      ? `TIME TRIAL — ${playerRow.finished ? 'FINISH' : 'OUT OF TIME'}`
       : `${place} PLACE`;
   const trackIndex = TRACK_SPECS.findIndex((t) => t.id === selection.trackId);
   const nextTrack = TRACK_SPECS[(trackIndex + 1) % TRACK_SPECS.length];
@@ -283,7 +283,7 @@ function showResults() {
     onGarage: showGarageRefresh,
     onNext: () => {
       selection.trackId = nextTrack.id;
-      startRace(race.mode);
+      startRace(race.mode, race.demo);
     },
   });
   hud.showScreen('screenResults');
@@ -320,7 +320,7 @@ function loop(now) {
   if (director.phase === 'lights') {
     const rpmRatio = (playerState.rpm - playerState.spec.idleRpm)
       / (playerState.spec.maxRpm - playerState.spec.idleRpm);
-    const input = race.mode === 'demo'
+    const input = race.demo
       ? { throttle: 0, brake: 0, steer: 0, drift: false, boost: false }
       : playerInput();
     playerState.rpm += ((playerState.spec.idleRpm + input.throttle * 4200) - playerState.rpm) * Math.min(1, dt * 6);
@@ -333,7 +333,7 @@ function loop(now) {
       hud.setLights(5, true);
       setGantryLights(race.gantry, 5, true);
       setTimeout(() => hud.hideLights(), 900);
-      if (race.mode === 'demo') {
+      if (race.demo) {
         hud.banner('DEMO — AUTOPILOT');
       } else if (ev.perfectStart) {
         playerState.boosting = 0.9;
@@ -353,13 +353,12 @@ function loop(now) {
 
   // Racing.
   const playerEntry = director.entry('player');
-  if (race.mode === 'demo' && race.demoActive) {
+  if (race.demo && race.demoActive) {
     // The autopilot drives through the same input channel a human
     // uses; its inputs are lit on the on-screen controls as it makes
     // them. Any real input from the player takes the wheel back.
-    updateRival(race.demoDriver, dt, spline,
-      [playerState, ...race.rivals.map((r) => r.state)],
-      playerEntry.raceDist, playerEntry.raceDist);
+    updateDemoDriver(race.demoDriver, dt, spline,
+      [playerState, ...race.rivals.map((r) => r.state)]);
     highlightDemoInputs(playerState.lastInput);
     const human = playerInput();
     if (human.throttle > 0 || human.brake > 0 || human.steer !== 0 || human.boost) {
@@ -412,7 +411,7 @@ function loop(now) {
     hud.banner(playerEvent.finalLap ? 'FINAL LAP' : `LAP ${playerEvent.lap}`, 1.8);
   }
   if (playerEvent && playerEvent.type === 'finish') {
-    if (race.mode === 'timetrial') {
+    if (race.mode === 'timetrial' && !race.demo) {
       const total = director.entry('player').totalMs;
       if (ghostRecorder.stopAndSave(total)) hud.banner('NEW GHOST SAVED!', 2.6);
     }
@@ -420,7 +419,7 @@ function loop(now) {
   for (const rival of race.rivals) {
     director.updateCar(rival.profile.name, rival.state.dist, nowMs);
   }
-  if (race.mode === 'timetrial') ghostRecorder.sample(dt, playerState);
+  if (race.mode === 'timetrial' && !race.demo) ghostRecorder.sample(dt, playerState);
 
   // Ghost playback.
   if (race.ghost && race.ghostMesh) {

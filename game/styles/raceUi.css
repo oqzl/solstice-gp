@@ -260,8 +260,8 @@ body.touch #hudHint { display: block; font-size: 11.5px; max-width: 62vw; }
   z-index: 2;
 }
 #screenGarage .modeRow { flex-wrap: wrap; width: min(560px, 100%); }
-#screenGarage .modeRow button.demoBtn { flex: 1 1 100%; font-size: 14px; padding: 8px 12px; }
-#screenGarage .modeRow button.demoBtn .btnSub { letter-spacing: 1.2px; white-space: nowrap; }
+#screenGarage .modeRow .demoRow { display: flex; gap: 14px; flex: 1 1 100%; }
+#screenGarage .modeRow button.demoBtn { flex: 1 1 0; font-size: 13px; padding: 8px 6px; white-space: nowrap; }
 #screenGarage .modeRow .bigButton {
   flex: 1 1 0;
   text-align: center;
